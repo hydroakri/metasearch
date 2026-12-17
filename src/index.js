@@ -100,8 +100,12 @@ const engineOrder = (primary) =>
 
 const braveClearance = () => (env.KAGI_DB ? { db: env.KAGI_DB } : undefined);
 
-const limited = async (limiter, request) => {
+const limited = async (limiter, request, fixedKey) => {
   if (!limiter) return false;
+  if (fixedKey) {
+    const { success } = await limiter.limit({ key: fixedKey });
+    return !success;
+  }
   const ip = request.headers.get("cf-connecting-ip") || "anon";
   const key = (() => {
     if (!ip.includes(":") || ip.includes(".")) return ip;
@@ -124,6 +128,13 @@ const limited = async (limiter, request) => {
   const { success } = await limiter.limit({ key });
   return !success;
 };
+
+// searches fan out to every upstream engine, so they get a tighter per-client
+// limit plus one shared cap; the shared cap is only spent by requests that
+// passed the per-client check
+const searchLimited = async (request) =>
+  (await limited(env.SEARCH_LIMIT, request)) ||
+  (await limited(env.SEARCH_GLOBAL_LIMIT, request, "all"));
 
 const apiSearch = async (payload, origin) => {
   const query =
@@ -537,7 +548,7 @@ export default new Elysia({ adapter: CloudflareAdapter })
     set.headers["access-control-allow-origin"] = "*";
     set.headers["cache-control"] = "no-store";
 
-    if (await limited(env.API_LIMIT, request)) {
+    if (await searchLimited(request)) {
       set.status = 429;
       return { error: "slow down" };
     }
@@ -582,7 +593,7 @@ export default new Elysia({ adapter: CloudflareAdapter })
     set.headers["access-control-allow-origin"] = "*";
     set.headers["cache-control"] = "no-store";
 
-    if (await limited(env.API_LIMIT, request)) {
+    if (await searchLimited(request)) {
       set.status = 429;
       return {
         jsonrpc: "2.0",
@@ -1446,7 +1457,7 @@ export default new Elysia({ adapter: CloudflareAdapter })
     if (q && redirectUrl) {
       return redirect(redirectUrl);
     }
-    if (q && firstResult && !(await limited(env.API_LIMIT, request))) {
+    if (q && firstResult && !(await searchLimited(request))) {
       try {
         const data = await runSearch({
           query: q,
@@ -1992,7 +2003,7 @@ export default new Elysia({ adapter: CloudflareAdapter })
       return "location.reload()";
     }
 
-    if (await limited(env.API_LIMIT, request)) {
+    if (await searchLimited(request)) {
       set.status = 429;
       set.headers["content-type"] = "application/javascript";
       set.headers["cache-control"] = "no-store";
@@ -2097,7 +2108,7 @@ export default new Elysia({ adapter: CloudflareAdapter })
   .post(
     "/p",
     async ({ set, headers, body, request }) => {
-      if (await limited(env.API_LIMIT, request)) {
+      if (await searchLimited(request)) {
         set.status = 429;
         return ["slow down"];
       }
