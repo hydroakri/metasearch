@@ -115,6 +115,7 @@ export async function runSearch({
   let used = order[0];
   const errors = [];
   let powRequired = false;
+  let powWanted = false;
   let enginesUsed;
   const attemptOne = async (eng) => {
     let attempt;
@@ -191,6 +192,11 @@ export async function runSearch({
     } else if (interactive && errors.some((e) => e.error?.pow)) {
       powRequired = true;
     }
+    // brave needs a proof of work from the visitor's browser but the other
+    // engines answered: show their results and let the page solve it quietly
+    // in the background (pow_low), or brave would never come back
+    if (runs.length && interactive && errors.some((e) => e.error?.pow))
+      powWanted = true;
   } else {
     for (const eng of order) {
       try {
@@ -312,6 +318,7 @@ export async function runSearch({
         }
       : {}),
     ...(powRequired ? { pow_required: true } : {}),
+    ...(powWanted ? { pow_low: true } : {}),
     ...(failed
       ? {
           search_error: errors

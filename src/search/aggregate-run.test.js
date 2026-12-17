@@ -6,10 +6,13 @@ const page = (url) => ({
   results: { web: { results: [{ title: url, url }] }, mixed: [] },
 });
 let startpageFails = false;
+let braveNeedsPow = false;
 
 mock.module("./mixed.js", () => ({
   default: async () => {
     calls.push("brave");
+    if (braveNeedsPow)
+      throw Object.assign(new Error("brave 429"), { blocked: true, pow: true });
     return page("https://brave-only.com/");
   },
 }));
@@ -105,4 +108,24 @@ test("active filters leave out the engines that cannot honor them", async () => 
     time: "pw",
   });
   expect(calls).toEqual(["brave"]);
+});
+
+test("brave wanting a proof of work asks the page to solve it in the background", async () => {
+  startpageFails = false;
+  braveNeedsPow = true;
+  const out = await runSearch({
+    query: "rice",
+    engines: ["all", "brave", "startpage"],
+    interactive: true,
+  });
+  braveNeedsPow = false;
+  expect(out.engines_used).toEqual(["startpage"]);
+  expect(out.results.web.results).toHaveLength(1);
+  expect(out.pow_low).toBe(true);
+  expect(out.pow_required).toBeUndefined();
+  const quiet = await runSearch({
+    query: "rice",
+    engines: ["all", "brave", "startpage"],
+  });
+  expect(quiet.pow_low).toBeUndefined();
 });
