@@ -93,6 +93,31 @@ import { menuPicker } from "../web/menu.js";
 
   const captcha = () => import("/s/captcha.js");
   const solveCaptcha = async () => (await captcha()).solveCaptcha();
+  const engineChip = (label, aria, tipText) => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "engine-chip";
+    chip.setAttribute("aria-expanded", "false");
+    chip.innerHTML = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg><span></span>`;
+    chip.lastChild.textContent = label;
+    chip.setAttribute("aria-label", aria);
+    const tip = document.createElement("span");
+    tip.className = "engine-chip-tip";
+    tip.setAttribute("role", "status");
+    tip.textContent = tipText;
+    chip.append(tip);
+    chip.addEventListener("click", (e) => {
+      e.stopPropagation();
+      chip.setAttribute(
+        "aria-expanded",
+        String(chip.getAttribute("aria-expanded") !== "true"),
+      );
+    });
+    document.addEventListener("click", () =>
+      chip.setAttribute("aria-expanded", "false"),
+    );
+    document.querySelector("#options-btn").before(chip);
+  };
   const refillPool = async () =>
     (await captcha()).refill({ force: true }).catch(() => false);
   const refillWhenLow = (results) => {
@@ -4100,32 +4125,17 @@ import { menuPicker } from "../web/menu.js";
       }
       resultsAll.append(box);
     } else if (data.fallback_from && data.engine !== data.fallback_from) {
-      const chip = document.createElement("button");
-      chip.type = "button";
-      chip.className = "engine-chip";
-      chip.setAttribute("aria-expanded", "false");
-      chip.innerHTML = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg><span></span>`;
-      chip.lastChild.textContent = data.engine;
-      chip.setAttribute(
-        "aria-label",
+      engineChip(
+        data.engine,
         `${data.fallback_from} failed, using ${data.engine}`,
+        `${data.fallback_from} ${data.fallback_reason || "didn't answer"}, so these results are from ${data.engine}.`,
       );
-      const tip = document.createElement("span");
-      tip.className = "engine-chip-tip";
-      tip.setAttribute("role", "status");
-      tip.textContent = `${data.fallback_from} ${data.fallback_reason || "didn't answer"}, so these results are from ${data.engine}.`;
-      chip.append(tip);
-      chip.addEventListener("click", (e) => {
-        e.stopPropagation();
-        chip.setAttribute(
-          "aria-expanded",
-          String(chip.getAttribute("aria-expanded") !== "true"),
-        );
-      });
-      document.addEventListener("click", () =>
-        chip.setAttribute("aria-expanded", "false"),
+    } else if (data.engines_skipped?.length) {
+      engineChip(
+        (data.engines_used || []).join(", ") || data.engine,
+        `${data.engines_skipped.join(", ")} skipped`,
+        `${data.engines_skipped.join(", ")} can't apply ${data.skipped_reason || "this filter"}, so they were left out.`,
       );
-      optionsBtn.before(chip);
     }
   }
 

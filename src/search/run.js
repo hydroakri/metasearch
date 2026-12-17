@@ -116,6 +116,7 @@ export async function runSearch({
   const errors = [];
   let powRequired = false;
   let powWanted = false;
+  let skipped;
   let enginesUsed;
   const attemptOne = async (eng) => {
     let attempt;
@@ -136,7 +137,8 @@ export async function runSearch({
     else if (eng === "kagi") attempt = await searchKagiWeb(q, page, db);
     else if (eng === "exa") attempt = await searchExa(q, page, relaySecret);
     else if (eng === "duckduckgo") attempt = await searchDdg(q, page, ddgRelay);
-    else if (eng === "startpage") attempt = await searchStartpage(q, page);
+    else if (eng === "startpage")
+      attempt = await searchStartpage(q, page, filters);
     else if (eng === "browserbase") attempt = await searchBrowserbase(q, page);
     else
       attempt = await searchMixed(q, page, {
@@ -148,15 +150,35 @@ export async function runSearch({
   };
 
   if (aggregate) {
-    // only brave takes the safesearch, time and region filters; merging in
-    // results from engines that ignore them would let hits through that break
-    // the restriction. "off" restricts nothing and "moderate" is what the
-    // other engines already do, so only "strict", a time range or a region count
-    const filtered =
-      filters.time || filters.region || filters.safe === "strict";
+    // an engine that can't apply an active filter is left out, or its results
+    // would break the restriction. "off" restricts nothing and "moderate" is
+    // what the other engines already do, so only "strict", a time range and a
+    // region count. brave takes all three, startpage everything but a region,
+    // the rest none of them
+    const active = [
+      ["strict safesearch", filters.safe === "strict", "safe"],
+      ["a time range", Boolean(filters.time), "time"],
+      ["a region", Boolean(filters.region), "region"],
+    ].filter(([, on]) => on);
+    const takes = {
+      brave: ["safe", "time", "region"],
+      startpage: ["safe", "time"],
+    };
+    const cannot = (e) =>
+      active.filter(([, , kind]) => !(takes[e] || []).includes(kind));
+    const leftOut = order.filter(
+      (e) => e !== "browserbase" && cannot(e).length,
+    );
+    if (leftOut.length)
+      skipped = {
+        engines: leftOut,
+        reason: [
+          ...new Set(leftOut.flatMap((e) => cannot(e).map(([name]) => name))),
+        ].join(" and "),
+      };
     const settled = await Promise.all(
       order
-        .filter((e) => e !== "browserbase" && (e === "brave" || !filtered))
+        .filter((e) => e !== "browserbase" && !cannot(e).length)
         .map((eng) =>
           withTimeout(attemptOne(eng), AGGREGATE_TIMEOUT_MS).then(
             (result) => ({ eng, result }),
@@ -319,6 +341,9 @@ export async function runSearch({
       : {}),
     ...(powRequired ? { pow_required: true } : {}),
     ...(powWanted ? { pow_low: true } : {}),
+    ...(skipped
+      ? { engines_skipped: skipped.engines, skipped_reason: skipped.reason }
+      : {}),
     ...(failed
       ? {
           search_error: errors

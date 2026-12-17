@@ -90,24 +90,31 @@ test("a plain engine list still behaves as fallback, not aggregation", async () 
   expect(out.answer_from).toBeUndefined();
 });
 
-test("active filters leave out the engines that cannot honor them", async () => {
+test("active filters leave out only the engines that cannot honor them", async () => {
   startpageFails = false;
+  // startpage takes safesearch and a time range, so both stay
+  for (const filter of [{ safe: "strict" }, { time: "pw" }]) {
+    calls.length = 0;
+    const out = await runSearch({
+      query: "rice",
+      engines: ["all", "brave", "startpage"],
+      ...filter,
+    });
+    expect(calls.sort()).toEqual(["brave", "startpage"]);
+    expect(out.engines_skipped).toBeUndefined();
+  }
+  // but not a region
   calls.length = 0;
   const out = await runSearch({
     query: "rice",
     engines: ["all", "brave", "startpage"],
-    safe: "strict",
+    region: "nz",
   });
   expect(calls).toEqual(["brave"]);
   expect(out.engines_used).toEqual(["brave"]);
   expect(out.engines_failed).toEqual([]);
-  calls.length = 0;
-  await runSearch({
-    query: "rice",
-    engines: ["all", "brave", "startpage"],
-    time: "pw",
-  });
-  expect(calls).toEqual(["brave"]);
+  expect(out.engines_skipped).toEqual(["startpage"]);
+  expect(out.skipped_reason).toBe("a region");
 });
 
 test("safesearch off or moderate does not leave any engine out", async () => {

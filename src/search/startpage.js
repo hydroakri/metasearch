@@ -129,9 +129,15 @@ const shape = (items, more) => ({
   },
 });
 
-export default async function searchStartpage(query, page = 0) {
+// startpage's own values for our safesearch and time filters
+const SAFE = { off: "none", moderate: "moderate", strict: "heavy" };
+const TIME = { pd: "d", pw: "w", pm: "m", py: "y" };
+
+export default async function searchStartpage(query, page = 0, filters = {}) {
   const params = new URLSearchParams({ q: query });
   if (page > 0) params.set("page", String(page + 1));
+  if (SAFE[filters.safe]) params.set("qadf", SAFE[filters.safe]);
+  if (TIME[filters.time]) params.set("with_date", TIME[filters.time]);
   const target = `/do/search?${params}`;
 
   let html;
