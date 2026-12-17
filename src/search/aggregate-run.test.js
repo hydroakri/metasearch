@@ -110,6 +110,19 @@ test("active filters leave out the engines that cannot honor them", async () => 
   expect(calls).toEqual(["brave"]);
 });
 
+test("safesearch off or moderate does not leave any engine out", async () => {
+  for (const safe of ["off", "moderate"]) {
+    calls.length = 0;
+    const out = await runSearch({
+      query: "rice",
+      engines: ["all", "brave", "startpage"],
+      safe,
+    });
+    expect(calls.sort()).toEqual(["brave", "startpage"]);
+    expect(out.engines_used).toEqual(["brave", "startpage"]);
+  }
+});
+
 test("brave wanting a proof of work asks the page to solve it in the background", async () => {
   startpageFails = false;
   braveNeedsPow = true;

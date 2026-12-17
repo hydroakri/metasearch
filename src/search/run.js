@@ -149,11 +149,11 @@ export async function runSearch({
 
   if (aggregate) {
     // only brave takes the safesearch, time and region filters; merging in
-    // results from engines that ignore them would let unfiltered hits through
+    // results from engines that ignore them would let hits through that break
+    // the restriction. "off" restricts nothing and "moderate" is what the
+    // other engines already do, so only "strict", a time range or a region count
     const filtered =
-      filters.time ||
-      filters.region ||
-      (filters.safe && filters.safe !== "moderate");
+      filters.time || filters.region || filters.safe === "strict";
     const settled = await Promise.all(
       order
         .filter((e) => e !== "browserbase" && (e === "brave" || !filtered))
