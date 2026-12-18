@@ -36,11 +36,6 @@ namespace_id = "1105"
 simple = { limit = 20, period = 60 }
 
 [[ratelimits]]
-name = "SEARCH_GLOBAL_LIMIT"
-namespace_id = "1106"
-simple = { limit = 120, period = 60 }
-
-[[ratelimits]]
 name = "RIMG_LIMIT"
 namespace_id = "1103"
 simple = { limit = 30, period = 60 }

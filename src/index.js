@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { env, waitUntil } from "cloudflare:workers";
 import { Elysia, t } from "elysia";
 import { CloudflareAdapter } from "elysia/adapter/cloudflare-worker";
 import { jwtVerify, SignJWT } from "jose";
@@ -10,6 +10,7 @@ import { cfgScript, cookieSafe, parseCfg, parseLens, TIMES } from "./prefs.js";
 import { LENSES, resolveSearchPage } from "./query.js";
 import braveFetch from "./search/braveFetch.js";
 import { getChallenge, redeem } from "./search/bravePow.js";
+import { createJobs } from "./search/jobs.js";
 import { IMG_LAYOUTS, IMG_SIZES } from "./search/images.js";
 import * as maps from "./search/maps.js";
 import searchMixed from "./search/mixed.js";
@@ -132,9 +133,55 @@ const limited = async (limiter, request, fixedKey) => {
 // searches fan out to every upstream engine, so they get a tighter per-client
 // limit plus one shared cap; the shared cap is only spent by requests that
 // passed the per-client check
-const searchLimited = async (request) =>
-  (await limited(env.SEARCH_LIMIT, request)) ||
-  (await limited(env.SEARCH_GLOBAL_LIMIT, request, "all"));
+// Searches run in the background so that the page's HTML request can start one
+// and /p/:q and /pu/:id read its first and final results, on this instance or,
+// through D1, on another one (see search/jobs.js).
+const jobs = createJobs();
+
+// Searches fan out to every upstream engine, so they get a tighter limit per
+// client than the cheap routes. There is deliberately no limit across clients:
+// it would let one caller lock everyone out, and on Cloudflare it is counted
+// per location anyway.
+const searchLimited = (request) => limited(env.SEARCH_LIMIT, request);
+
+const IMAGE_QUERY_RE =
+  /^(?:img:[0-9a-f]{24}|https?:\/\/\S+\.(?:jpe?g|png|webp|gif|avif|bmp)(?:[?#]\S*)?)$/i;
+
+// what a page's search token stands for: a plain web search
+const isWebSearch = (payload) =>
+  Boolean(payload?.s) &&
+  !["maps", "images", "news"].includes(payload.t) &&
+  !IMAGE_QUERY_RE.test(payload.s);
+
+const webSearch = (payload, cookie, onPartial) =>
+  runSearch({
+    query: payload.s,
+    type: "web",
+    engines: engineOrder(payload.e || pickEngine(cookie)),
+    lens: payload.l,
+    safe: payload.ss || cookieSafe(cookie),
+    time: payload.f,
+    region: payload.r,
+    db: env.KAGI_DB,
+    relaySecret: env.RIMG_RELAY_SECRET,
+    ddgRelay: ddgRelay(),
+    clearance: braveClearance(),
+    interactive: true,
+    onPartial,
+  });
+
+const startWebJob = (payload, cookie) => {
+  const id = crypto.randomUUID();
+  return {
+    id,
+    started: jobs.start({
+      id,
+      db: env.KAGI_DB,
+      keepAlive: waitUntil,
+      run: (onPartial) => webSearch(payload, cookie, onPartial),
+    }),
+  };
+};
 
 const apiSearch = async (payload, origin) => {
   const query =
@@ -1496,6 +1543,26 @@ export default new Elysia({ adapter: CloudflareAdapter })
         ? "maps"
         : "search";
 
+    const jwtPayload = {
+      s: qSafe,
+      t: pageType || type,
+      e: engine,
+      ...(lens ? { l: lens } : {}),
+      ...(safe ? { ss: safe } : {}),
+      ...(time ? { f: time } : {}),
+      ...(region ? { r: region } : {}),
+      ...(isize ? { z: isize } : {}),
+      ...(ilayout ? { o: ilayout } : {}),
+    };
+    // start the search now: the page asks for its results only after this
+    // HTML has arrived and parsed, a round trip later
+    const job =
+      q &&
+      isWebSearch(jwtPayload) &&
+      !(await searchLimited(request))
+        ? startWebJob(jwtPayload, request.headers.get("cookie"))
+        : null;
+
     const html = template
       .replace("%%pageTitle%%", () => pageTitle)
       .replace("%%timeSet%%", time ? " set" : "")
@@ -1508,17 +1575,7 @@ export default new Elysia({ adapter: CloudflareAdapter })
       .replace(
         "%%jsJwt%%",
         await sign(
-          {
-            s: qSafe,
-            t: pageType || type,
-            e: engine,
-            ...(lens ? { l: lens } : {}),
-            ...(safe ? { ss: safe } : {}),
-            ...(time ? { f: time } : {}),
-            ...(region ? { r: region } : {}),
-            ...(isize ? { z: isize } : {}),
-            ...(ilayout ? { o: ilayout } : {}),
-          },
+          { ...jwtPayload, ...(job ? { k: job.id } : {}) },
           "10m",
         ),
       )
@@ -1532,6 +1589,7 @@ export default new Elysia({ adapter: CloudflareAdapter })
       .replaceAll("&pass", "")
       .replace(/<input[^>]*name="pass"[^>]*>/g, "");
 
+    await job?.started;
     return withCfg(html);
   })
   .get("/p", ({ request }) => {
@@ -2003,7 +2061,14 @@ export default new Elysia({ adapter: CloudflareAdapter })
       return "location.reload()";
     }
 
-    if (await searchLimited(request)) {
+    // the page's HTML already started this search and paid for it
+    let job =
+      payload.k && isWebSearch(payload)
+        ? await jobs.first(payload.k, env.KAGI_DB)
+        : null;
+    if (job?.data?.__error) job = null;
+
+    if (!job && (await searchLimited(request))) {
       set.status = 429;
       set.headers["content-type"] = "application/javascript";
       set.headers["cache-control"] = "no-store";
@@ -2015,6 +2080,7 @@ export default new Elysia({ adapter: CloudflareAdapter })
     set.headers.Vary = "Accept-Encoding";
 
     let results;
+    let upgrade;
 
     if (payload.t === "maps") {
       results = { initialQuery: payload.s || null };
@@ -2048,34 +2114,27 @@ export default new Elysia({ adapter: CloudflareAdapter })
         clearance: braveClearance(),
         interactive: true,
       });
-    } else if (
-      /^(?:img:[0-9a-f]{24}|https?:\/\/\S+\.(?:jpe?g|png|webp|gif|avif|bmp)(?:[?#]\S*)?)$/i.test(
-        payload.s || "",
-      )
-    ) {
+    } else if (IMAGE_QUERY_RE.test(payload.s || "")) {
       results = {
         engine: "brave",
         results: {},
         more_results_available: false,
       };
     } else {
-      results = await runSearch({
-        query: payload.s,
-        type: "web",
-        engines: engineOrder(payload.e || pickEngine(headers?.cookie)),
-        lens: payload.l,
-        safe: payload.ss || cookieSafe(headers?.cookie),
-        time: payload.f,
-        region: payload.r,
-        db: env.KAGI_DB,
-        relaySecret: env.RIMG_RELAY_SECRET,
-        ddgRelay: ddgRelay(),
-        clearance: braveClearance(),
-        interactive: true,
-      });
+      let id = payload.k;
+      if (!job) {
+        const own = startWebJob(payload, headers?.cookie);
+        id = own.id;
+        await own.started;
+        job = await jobs.first(id, env.KAGI_DB);
+      }
+      if (job?.data?.__error) throw new Error(job.data.__error);
+      results = job.data;
+      if (job.kind === "partial") upgrade = id;
     }
 
-    if (results?.search_error) set.headers["cache-control"] = "no-store";
+    if (results?.search_error || upgrade)
+      set.headers["cache-control"] = "no-store";
 
     const data = {
       pk: await sign(
@@ -2101,9 +2160,28 @@ export default new Elysia({ adapter: CloudflareAdapter })
         "6h",
       ),
       data: results,
+      ...(upgrade ? { upgrade } : {}),
       engines: enginesOn(),
     };
     return `self.__ms=${JSON.stringify(data)};`;
+  })
+  .get("/pu/:id", async ({ params, set, request }) => {
+    set.headers["content-type"] = "application/json";
+    set.headers["cache-control"] = "no-store";
+    if (await limited(env.API_LIMIT, request)) {
+      set.status = 429;
+      return { error: "slow down" };
+    }
+    const done = await jobs.final(params.id, env.KAGI_DB);
+    if (!done) {
+      set.status = 404;
+      return { error: "gone" };
+    }
+    if (done.__error) {
+      set.status = 502;
+      return { error: "search failed" };
+    }
+    return { data: done };
   })
   .post(
     "/p",

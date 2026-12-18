@@ -117,6 +117,7 @@ import { menuPicker } from "../web/menu.js";
       chip.setAttribute("aria-expanded", "false"),
     );
     document.querySelector("#options-btn").before(chip);
+    return chip;
   };
   const refillPool = async () =>
     (await captcha()).refill({ force: true }).catch(() => false);
@@ -3812,13 +3813,17 @@ import { menuPicker } from "../web/menu.js";
 
   const data = self.__ms.data;
   let blockedCount = 0;
-  for (const key of ["web", "discussions", "news", "videos"]) {
-    const list = data.results?.[key]?.results;
-    if (!Array.isArray(list)) continue;
-    data.results[key].results =
-      key === "web" ? arrange(list) : dropBlocked(list);
-    blockedCount += list.length - data.results[key].results.length;
-  }
+  const normalize = () => {
+    blockedCount = 0;
+    for (const key of ["web", "discussions", "news", "videos"]) {
+      const list = data.results?.[key]?.results;
+      if (!Array.isArray(list)) continue;
+      data.results[key].results =
+        key === "web" ? arrange(list) : dropBlocked(list);
+      blockedCount += list.length - data.results[key].results.length;
+    }
+  };
+  normalize();
   let hasMoreResults = data.more_results_available !== false;
   refillWhenLow(data);
 
@@ -4059,6 +4064,15 @@ import { menuPicker } from "../web/menu.js";
     }
   });
 
+  const skippedChip = () => {
+    if (!data.engines_skipped?.length) return;
+    engineChip(
+      (data.engines_used || []).join(", ") || data.engine,
+      `${data.engines_skipped.join(", ")} skipped`,
+      `${data.engines_skipped.join(", ")} can't apply ${data.skipped_reason || "this filter"}, so they were left out.`,
+    );
+  };
+
   if (data.pow_required) {
     solveCaptcha().then(() => {
       setTimeout(() => {
@@ -4130,13 +4144,55 @@ import { menuPicker } from "../web/menu.js";
         `${data.fallback_from} failed, using ${data.engine}`,
         `${data.fallback_from} ${data.fallback_reason || "didn't answer"}, so these results are from ${data.engine}.`,
       );
-    } else if (data.engines_skipped?.length) {
-      engineChip(
-        (data.engines_used || []).join(", ") || data.engine,
-        `${data.engines_skipped.join(", ")} skipped`,
-        `${data.engines_skipped.join(", ")} can't apply ${data.skipped_reason || "this filter"}, so they were left out.`,
-      );
+    } else {
+      skippedChip();
     }
+  }
+
+  // The server answered with what the fastest engine had and kept the rest of
+  // the search running; swap in the finished list when it is ready. A reader
+  // who has already scrolled keeps their place: only results not shown yet are
+  // added at the end.
+  const applyFinished = (done) => {
+    if (!done?.results) return;
+    const box = document.getElementById("results-all");
+    const shown = new Set(
+      [...box.querySelectorAll("a.result-title")].map((a) =>
+        a.getAttribute("href"),
+      ),
+    );
+    for (const key of Object.keys(data)) delete data[key];
+    Object.assign(data, done);
+    normalize();
+    hasMoreResults = data.more_results_available !== false;
+    refillWhenLow(data);
+    if (scrollY < 120 && !box.contains(document.activeElement)) {
+      box.replaceChildren(renderAllTab());
+      document.getElementById("sidebar").replaceChildren(renderSidebar());
+      showGeniusInstantAnswer();
+      try {
+        showQuoteInstantAnswer();
+      } catch {}
+    } else {
+      const added = document.createDocumentFragment();
+      for (const r of data.results.web?.results || [])
+        if (!shown.has(safeUrl(r.url))) added.append(renderWebResult(r));
+      box.append(added);
+    }
+    skippedChip();
+  };
+
+  if (self.__ms.upgrade && !data.pow_required) {
+    const waiting = engineChip(
+      "…",
+      "other engines are still loading",
+      `${(data.engines_pending || []).join(", ")} still loading; the list updates when they answer.`,
+    );
+    fetch(`/pu/${self.__ms.upgrade}`)
+      .then((res) => (res.ok ? res.json() : Promise.reject()))
+      .then(({ data: done }) => applyFinished(done))
+      .catch(() => {})
+      .finally(() => waiting.remove());
   }
 
   let pk = self.__ms.pk;

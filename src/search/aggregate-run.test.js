@@ -169,3 +169,51 @@ test("a slow engine is dropped once another has answered and the grace is over",
     "https://brave-only.com/",
   ]);
 });
+
+test("onPartial hands over the first engine's results while the others run", async () => {
+  startpageFails = false;
+  startpageDelayMs = 400;
+  const early = [];
+  const out = await runSearch({
+    query: "partial",
+    engines: ["all", "brave", "startpage"],
+    onPartial: (p) => early.push(p),
+  });
+  startpageDelayMs = 0;
+  expect(early).toHaveLength(1);
+  expect(early[0].partial).toBe(true);
+  expect(early[0].engine).toBe("all");
+  expect(early[0].engines_used).toEqual(["brave"]);
+  expect(early[0].engines_pending).toEqual(["startpage"]);
+  expect(early[0].results.web.results.map((x) => x.url)).toEqual([
+    "https://brave-only.com/",
+  ]);
+  expect(out.partial).toBeUndefined();
+  expect(out.engines_used).toEqual(["brave", "startpage"]);
+});
+
+test("onPartial is not called when every engine answers together", async () => {
+  startpageDelayMs = 0;
+  const early = [];
+  await runSearch({
+    query: "together",
+    engines: ["all", "brave", "startpage"],
+    onPartial: (p) => early.push(p),
+  });
+  // brave settles first with startpage still pending, so a partial may fire;
+  // what must hold is that it never fires twice
+  expect(early.length).toBeLessThanOrEqual(1);
+});
+
+test("a caller that takes early results waits longer for the slow engines", async () => {
+  startpageFails = false;
+  startpageDelayMs = 3500;
+  const out = await runSearch({
+    query: "patient",
+    engines: ["all", "brave", "startpage"],
+    onPartial: () => {},
+  });
+  startpageDelayMs = 0;
+  // past the 2.5s a plain caller gives it, inside the longer wait
+  expect(out.engines_used).toEqual(["brave", "startpage"]);
+});

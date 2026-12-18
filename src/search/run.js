@@ -23,10 +23,14 @@ function firstWeb(data) {
   };
 }
 
-const AGGREGATE_TIMEOUT_MS = 10000;
+const AGGREGATE_TIMEOUT_MS = 12000;
 // once one engine has results, the others get this much longer; brave answers
 // in about a second, so a slow engine no longer holds the page for ten
 const AGGREGATE_GRACE_MS = 2500;
+// a caller that takes the first engine's results early (onPartial) has
+// already shown something, so waiting longer for the rest costs it nothing:
+// a cold startpage solve or a slow tor circuit still makes it into the list
+const AGGREGATE_PATIENT_MS = 6000;
 
 const withTimeout = (promise, ms) => {
   let timer;
@@ -39,7 +43,7 @@ const withTimeout = (promise, ms) => {
 // Resolves when every engine has settled, or graceMs after the first one that
 // produced something usable. An engine still running by then counts as timed
 // out; its late answer is dropped.
-const gather = (engines, run, usable, graceMs) =>
+const gather = (engines, run, usable, graceMs, onFirst) =>
   new Promise((resolve) => {
     if (!engines.length) return resolve([]);
     const done = new Map();
@@ -61,11 +65,59 @@ const gather = (engines, run, usable, graceMs) =>
         .then((outcome) => {
           done.set(eng, outcome);
           if (done.size === engines.length) return finish();
-          if (!timer && outcome.result && usable(outcome.result))
+          if (!timer && outcome.result && usable(outcome.result)) {
             timer = setTimeout(finish, graceMs);
+            onFirst?.([...done.values()], engines);
+          }
         });
     }
   });
+
+const normalizeWeb = (data) => {
+  const web = data?.results?.web?.results;
+  if (Array.isArray(web)) {
+    data.results.web.results = web.map((r) => ({
+      ...r,
+      snippet: r.snippet || r.description || "",
+      description: r.description || r.snippet || "",
+    }));
+  }
+};
+
+// official site first, and no more than two results per domain in the top ten
+const rankFirstPage = (data) => {
+  const ranked = data?.results?.web?.results;
+  if (Array.isArray(ranked) && ranked.length) {
+    const domain = (u) => {
+      try {
+        return new URL(u).hostname.replace(/^www\./, "");
+      } catch {
+        return "";
+      }
+    };
+    const host = (r) =>
+      (r.meta_url?.hostname || domain(r.url)).replace(/^www\./, "");
+    const depth = (r) => (r.meta_url?.path || "").length;
+    const site = domain(data.results.infobox?.results?.[0]?.site || "");
+    let official = -1;
+    if (site)
+      for (let i = 0; i < Math.min(20, ranked.length); i++) {
+        if (host(ranked[i]) !== site) continue;
+        if (official < 0 || depth(ranked[i]) < depth(ranked[official]))
+          official = i;
+      }
+    if (official > 0) ranked.unshift(...ranked.splice(official, 1));
+    const seen = {};
+    const head = [];
+    const tail = [];
+    for (const r of ranked) {
+      const d = host(r).split(".").slice(-2).join(".");
+      seen[d] = (seen[d] || 0) + 1;
+      (seen[d] > 2 && head.length < 10 ? tail : head).push(r);
+    }
+    data.results.web.results = [...head, ...tail];
+  }
+};
 
 // Brave carries the non-web blocks (infobox, news, faq, ...) and the layout
 // list, so it is the base when present; the merged web list replaces its own.
@@ -116,6 +168,7 @@ export async function runSearch({
   region,
   size,
   layout,
+  onPartial,
 } = {}) {
   const filters = {
     safe: ["off", "moderate", "strict"].includes(safe) ? safe : undefined,
@@ -214,7 +267,31 @@ export async function runSearch({
       order.filter((e) => e !== "browserbase" && !cannot(e).length),
       (eng) => withTimeout(attemptOne(eng), AGGREGATE_TIMEOUT_MS),
       (result) => hasAnything(result, tab),
-      AGGREGATE_GRACE_MS,
+      onPartial ? AGGREGATE_PATIENT_MS : AGGREGATE_GRACE_MS,
+      (soFar, all) => {
+        if (!onPartial || page !== 0 || tab !== "web") return;
+        const early = soFar
+          .filter((o) => o.result && hasAnything(o.result, tab))
+          .map(({ eng, result }) => ({ eng, data: result }));
+        if (!early.length) return;
+        // what the first engines have: merged and ranked like the final list,
+        // minus the slow extras (instant answer, wiki lookups)
+        const partial = combineRuns(early);
+        normalizeWeb(partial);
+        rankFirstPage(partial);
+        onPartial({
+          query: parsed.query,
+          type: "web",
+          page,
+          engine: "all",
+          took: Date.now() - t0,
+          engines_used: early.map((r) => r.eng),
+          engines_pending: all.filter((e) => !soFar.some((o) => o.eng === e)),
+          partial: true,
+          parsed,
+          ...partial,
+        });
+      },
     );
     const runs = [];
     for (const { eng, result, error } of settled) {
@@ -282,13 +359,7 @@ export async function runSearch({
   const took = Date.now() - t0;
 
   const web = data?.results?.web?.results;
-  if (Array.isArray(web)) {
-    data.results.web.results = web.map((r) => ({
-      ...r,
-      snippet: r.snippet || r.description || "",
-      description: r.description || r.snippet || "",
-    }));
-  }
+  normalizeWeb(data);
 
   const lead = page === 0 && tab === "web" ? web?.[0] : null;
   await Promise.race([
@@ -307,37 +378,7 @@ export async function runSearch({
     new Promise((r) => setTimeout(r, 1000)),
   ]);
 
-  const ranked = data?.results?.web?.results;
-  if (page === 0 && Array.isArray(ranked) && ranked.length) {
-    const domain = (u) => {
-      try {
-        return new URL(u).hostname.replace(/^www\./, "");
-      } catch {
-        return "";
-      }
-    };
-    const host = (r) =>
-      (r.meta_url?.hostname || domain(r.url)).replace(/^www\./, "");
-    const depth = (r) => (r.meta_url?.path || "").length;
-    const site = domain(data.results.infobox?.results?.[0]?.site || "");
-    let official = -1;
-    if (site)
-      for (let i = 0; i < Math.min(20, ranked.length); i++) {
-        if (host(ranked[i]) !== site) continue;
-        if (official < 0 || depth(ranked[i]) < depth(ranked[official]))
-          official = i;
-      }
-    if (official > 0) ranked.unshift(...ranked.splice(official, 1));
-    const seen = {};
-    const head = [];
-    const tail = [];
-    for (const r of ranked) {
-      const d = host(r).split(".").slice(-2).join(".");
-      seen[d] = (seen[d] || 0) + 1;
-      (seen[d] > 2 && head.length < 10 ? tail : head).push(r);
-    }
-    data.results.web.results = [...head, ...tail];
-  }
+  if (page === 0) rankFirstPage(data);
 
   const first_result = parsed.firstResult ? firstWeb(data) : undefined;
   const outType = tab === "videos" ? "web" : tab;
