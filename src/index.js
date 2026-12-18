@@ -7,6 +7,7 @@ import { coloCity } from "./colos.js";
 import { decode } from "./galileo.js";
 import { handleMessage } from "./mcp.js";
 import { cfgScript, cookieSafe, parseCfg, parseLens, TIMES } from "./prefs.js";
+import { opensearchXml, siteOrigin } from "./opensearch.js";
 import { LENSES, resolveSearchPage } from "./query.js";
 import braveFetch from "./search/braveFetch.js";
 import { getChallenge, redeem } from "./search/bravePow.js";
@@ -1074,7 +1075,7 @@ export default new Elysia({ adapter: CloudflareAdapter })
     }
     const res = await fetch(target, {
       headers: {
-        "user-agent": "metasearch/1.0 (+https://search.tiago.zip/about)",
+        "user-agent": `metasearch/1.0 (+${siteOrigin(request.url)}/about)`,
       },
       cf: { cacheTtl: 86400, cacheEverything: true },
       redirect: "manual",
@@ -1474,10 +1475,10 @@ export default new Elysia({ adapter: CloudflareAdapter })
       const img = `${origin}/og?q=${enc}`;
       set.headers["cache-control"] = CACHE.short;
       return `<!doctype html><html lang="en"><head><meta charset="utf-8">
-<title>${eq} · search.tiago.zip</title>
+<title>${eq} · ${new URL(origin).host}</title>
 <meta name="description" content="search the web without AI slop.">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="search.tiago.zip">
+<meta property="og:site_name" content="${new URL(origin).host}">
 <meta property="og:title" content="${eq}">
 <meta property="og:description" content="search the web without AI slop.">
 <meta property="og:image" content="${img}">
@@ -2392,6 +2393,11 @@ export default new Elysia({ adapter: CloudflareAdapter })
     } catch {}
     set.status = 502;
     return "couldn't open this link, try again";
+  })
+  .get("/s/opensearch.xml", ({ set, request }) => {
+    set.headers["content-type"] = "application/opensearchdescription+xml";
+    set.headers["cache-control"] = CACHE.med;
+    return opensearchXml(siteOrigin(request.url));
   })
   .get("/s/:file", async ({ params, request }) => {
     if (params.file.includes("/") || params.file.includes("..")) return "no";

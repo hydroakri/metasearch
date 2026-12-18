@@ -1,4 +1,4 @@
-const UA = { "user-agent": "metasearch/1.0 (+https://search.tiago.zip/about)" };
+const UA = { "user-agent": "metasearch/1.0 (+https://search.hydroakri.cc/about)" };
 const TIMEOUT_MS = 5000;
 
 const FACTS = [
