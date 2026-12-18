@@ -5,7 +5,9 @@ const BASE = "https://www.startpage.com";
 const UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36";
 const TIMEOUT_MS = 8000;
-const PASS_TTL_MS = 10 * 60 * 1000;
+// the pass is a JWT that lives 300s; keep ours a little shorter so a stale one
+// is never sent, which cost a wasted round trip and a second solve
+const PASS_TTL_MS = 270 * 1000;
 const MAX_NONCE = 4_000_000;
 const CHALLENGE_RE =
   /id="anubis_challenge" type="application\/json">([\s\S]*?)<\/script>/;

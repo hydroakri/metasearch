@@ -7,6 +7,7 @@ const page = (url) => ({
 });
 let startpageFails = false;
 let braveNeedsPow = false;
+let startpageDelayMs = 0;
 
 mock.module("./mixed.js", () => ({
   default: async () => {
@@ -19,6 +20,8 @@ mock.module("./mixed.js", () => ({
 mock.module("./startpage.js", () => ({
   default: async () => {
     calls.push("startpage");
+    if (startpageDelayMs)
+      await new Promise((r) => setTimeout(r, startpageDelayMs));
     if (startpageFails)
       throw Object.assign(new Error("startpage 429"), { blocked: true });
     return page("https://startpage-only.com/");
@@ -148,4 +151,21 @@ test("brave wanting a proof of work asks the page to solve it in the background"
     engines: ["all", "brave", "startpage"],
   });
   expect(quiet.pow_low).toBeUndefined();
+});
+
+test("a slow engine is dropped once another has answered and the grace is over", async () => {
+  startpageFails = false;
+  startpageDelayMs = 6000;
+  const t0 = Date.now();
+  const out = await runSearch({
+    query: "slow",
+    engines: ["all", "brave", "startpage"],
+  });
+  startpageDelayMs = 0;
+  expect(Date.now() - t0).toBeLessThan(4000);
+  expect(out.engines_used).toEqual(["brave"]);
+  expect(out.engines_failed.map((f) => f.engine)).toEqual(["startpage"]);
+  expect(out.results.web.results.map((x) => x.url)).toEqual([
+    "https://brave-only.com/",
+  ]);
 });

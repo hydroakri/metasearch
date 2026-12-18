@@ -24,6 +24,9 @@ function firstWeb(data) {
 }
 
 const AGGREGATE_TIMEOUT_MS = 10000;
+// once one engine has results, the others get this much longer; brave answers
+// in about a second, so a slow engine no longer holds the page for ten
+const AGGREGATE_GRACE_MS = 2500;
 
 const withTimeout = (promise, ms) => {
   let timer;
@@ -32,6 +35,37 @@ const withTimeout = (promise, ms) => {
   });
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 };
+
+// Resolves when every engine has settled, or graceMs after the first one that
+// produced something usable. An engine still running by then counts as timed
+// out; its late answer is dropped.
+const gather = (engines, run, usable, graceMs) =>
+  new Promise((resolve) => {
+    if (!engines.length) return resolve([]);
+    const done = new Map();
+    let timer;
+    const finish = () => {
+      clearTimeout(timer);
+      resolve(
+        engines.map(
+          (eng) => done.get(eng) || { eng, error: new Error("timed out") },
+        ),
+      );
+    };
+    for (const eng of engines) {
+      run(eng)
+        .then(
+          (result) => ({ eng, result }),
+          (error) => ({ eng, error }),
+        )
+        .then((outcome) => {
+          done.set(eng, outcome);
+          if (done.size === engines.length) return finish();
+          if (!timer && outcome.result && usable(outcome.result))
+            timer = setTimeout(finish, graceMs);
+        });
+    }
+  });
 
 // Brave carries the non-web blocks (infobox, news, faq, ...) and the layout
 // list, so it is the base when present; the merged web list replaces its own.
@@ -176,15 +210,11 @@ export async function runSearch({
           ...new Set(leftOut.flatMap((e) => cannot(e).map(([name]) => name))),
         ].join(" and "),
       };
-    const settled = await Promise.all(
-      order
-        .filter((e) => e !== "browserbase" && !cannot(e).length)
-        .map((eng) =>
-          withTimeout(attemptOne(eng), AGGREGATE_TIMEOUT_MS).then(
-            (result) => ({ eng, result }),
-            (error) => ({ eng, error }),
-          ),
-        ),
+    const settled = await gather(
+      order.filter((e) => e !== "browserbase" && !cannot(e).length),
+      (eng) => withTimeout(attemptOne(eng), AGGREGATE_TIMEOUT_MS),
+      (result) => hasAnything(result, tab),
+      AGGREGATE_GRACE_MS,
     );
     const runs = [];
     for (const { eng, result, error } of settled) {
