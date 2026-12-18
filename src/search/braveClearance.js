@@ -57,6 +57,26 @@ export const clearanceCookie = async (db, { tokens = true } = {}) => {
   };
 };
 
+// Brave takes a token on /search once and answers 429 to a second use (the
+// images and news pages accept it repeatedly), and a session cookie it hands
+// back is refused by /search on its own. So a web search takes a token out of
+// the pool for itself instead of reusing the last one, which cost two refused
+// requests, about 0.5s, before the third one passed.
+export const claimToken = async (db) => {
+  const row = await db
+    .prepare(
+      "DELETE FROM brave_clearance WHERE rowid = (SELECT rowid FROM brave_clearance WHERE kind = 'token' AND expires_at > ? ORDER BY random() LIMIT 1) RETURNING value",
+    )
+    .bind(Date.now())
+    .first();
+  if (!row) return null;
+  return {
+    cookie: `${TOKEN_COOKIE}=${row.value}`,
+    token: row.value,
+    fresh: true,
+  };
+};
+
 export const burnToken = async (db, value) => {
   if (current === value) current = null;
   await db

@@ -1,6 +1,7 @@
 import {
   burnToken,
   cachedClearance,
+  claimToken,
   clearanceCookie,
   forgetSession,
   stashChallenge,
@@ -44,7 +45,14 @@ const braveFetch = async (url, options = {}) => {
   }
 
   let lastErr;
-  let clearance = db ? cachedClearance({ tokens }) : null;
+  const claims = Boolean(db && tokens && new URL(url).pathname === "/search");
+  const nextClearance = () =>
+    claims ? claimToken(db) : clearanceCookie(db, { tokens });
+  let clearance = claims
+    ? await claimToken(db)
+    : db
+      ? cachedClearance({ tokens })
+      : null;
   let cleared = 0;
   let tries = 0;
   while (tries < attempts) {
@@ -76,10 +84,7 @@ const braveFetch = async (url, options = {}) => {
         if (challenge) stashChallenge(challenge);
         if (clearance?.session) await forgetSession(db, clearance.cookie);
         if (clearance?.token) await burnToken(db, clearance.token);
-        clearance =
-          db && cleared < MAX_CLEARANCES
-            ? await clearanceCookie(db, { tokens })
-            : null;
+        clearance = db && cleared < MAX_CLEARANCES ? await nextClearance() : null;
         lastErr = Object.assign(
           new Error(
             `brave ${resp.status}${resp.status === 200 ? " (blocked)" : ""}`,
