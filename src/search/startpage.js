@@ -1,4 +1,4 @@
-import sha256Hex from "./sha256.js";
+import { createHash } from "node:crypto";
 import { emptyResults } from "./shape.js";
 
 const BASE = "https://www.startpage.com";
@@ -42,11 +42,18 @@ const text = (html) =>
 const cookiesOf = (resp) =>
   resp.headers.getSetCookie().map((c) => c.split(";")[0]);
 
-function solve({ randomData }, difficulty) {
+// Native hashing, and a turn back to the event loop every SLICE tries: the old
+// pure-JS loop took 7 to 28 seconds in workerd on a cold start and, being
+// synchronous, froze every other request and timer while it ran.
+const SLICE = 8192;
+async function solve({ randomData }, difficulty) {
   const zeros = "0".repeat(difficulty);
-  const enc = new TextEncoder();
   for (let nonce = 0; nonce < MAX_NONCE; nonce++) {
-    const hash = sha256Hex(enc.encode(randomData + nonce));
+    if (nonce && nonce % SLICE === 0)
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    const hash = createHash("sha256")
+      .update(randomData + nonce)
+      .digest("hex");
     if (hash.startsWith(zeros)) return { hash, nonce };
   }
   throw new Error("startpage challenge unsolved");
@@ -68,7 +75,7 @@ async function clear(html, seed, target) {
       blocked: true,
     });
   const started = Date.now();
-  const { hash, nonce } = solve(parsed.challenge, parsed.rules.difficulty);
+  const { hash, nonce } = await solve(parsed.challenge, parsed.rules.difficulty);
   const qs = new URLSearchParams({
     id: parsed.challenge.id,
     response: hash,
