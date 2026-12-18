@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { solveAnubis } from "./anubisSolve.js";
 import { emptyResults } from "./shape.js";
 
 const BASE = "https://www.startpage.com";
@@ -8,7 +8,6 @@ const TIMEOUT_MS = 8000;
 // the pass is a JWT that lives 300s; keep ours a little shorter so a stale one
 // is never sent, which cost a wasted round trip and a second solve
 const PASS_TTL_MS = 270 * 1000;
-const MAX_NONCE = 4_000_000;
 const CHALLENGE_RE =
   /id="anubis_challenge" type="application\/json">([\s\S]*?)<\/script>/;
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" };
@@ -42,23 +41,6 @@ const text = (html) =>
 const cookiesOf = (resp) =>
   resp.headers.getSetCookie().map((c) => c.split(";")[0]);
 
-// Native hashing, and a turn back to the event loop every SLICE tries: the old
-// pure-JS loop took 7 to 28 seconds in workerd on a cold start and, being
-// synchronous, froze every other request and timer while it ran.
-const SLICE = 8192;
-async function solve({ randomData }, difficulty) {
-  const zeros = "0".repeat(difficulty);
-  for (let nonce = 0; nonce < MAX_NONCE; nonce++) {
-    if (nonce && nonce % SLICE === 0)
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    const hash = createHash("sha256")
-      .update(randomData + nonce)
-      .digest("hex");
-    if (hash.startsWith(zeros)) return { hash, nonce };
-  }
-  throw new Error("startpage challenge unsolved");
-}
-
 async function get(path, cookie, options = {}) {
   return fetch(BASE + path, {
     headers: { "user-agent": UA, ...(cookie && { cookie }) },
@@ -75,7 +57,10 @@ async function clear(html, seed, target) {
       blocked: true,
     });
   const started = Date.now();
-  const { hash, nonce } = await solve(parsed.challenge, parsed.rules.difficulty);
+  const { hash, nonce } = await solveAnubis(
+    parsed.challenge.randomData,
+    parsed.rules.difficulty,
+  );
   const qs = new URLSearchParams({
     id: parsed.challenge.id,
     response: hash,
