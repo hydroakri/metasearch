@@ -17,6 +17,15 @@ const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" };
 // never in D1 where another colo's isolate would pick it up.
 let pass = null;
 
+// The pass only lasts five minutes and getting one costs three requests, so a
+// search after a quiet spell took 2 to 3 seconds instead of half a second.
+// While searches keep coming, fetch a fresh pass from the home page shortly
+// before the old one dies; after IDLE_MS without a search, stop. A Worker on
+// Cloudflare may drop the timer, which only brings the old behaviour back.
+const IDLE_MS = 15 * 60 * 1000;
+let lastSearch = 0;
+let refresher = null;
+
 const decode = (s) =>
   s
     .replace(/&(amp|lt|gt|quot|#39);/g, (_, e) => ENTITIES[e])
@@ -77,6 +86,27 @@ async function clear(html, seed, target) {
       blocked: true,
     });
   return cookies.join("; ");
+}
+
+export async function warmStartpage() {
+  const resp = await get("/", null);
+  const html = await resp.text();
+  if (!CHALLENGE_RE.test(html)) return;
+  pass = {
+    cookie: await clear(html, cookiesOf(resp), "/"),
+    until: Date.now() + PASS_TTL_MS,
+  };
+}
+
+function keepWarm() {
+  lastSearch = Date.now();
+  if (refresher) return;
+  refresher = setTimeout(async () => {
+    refresher = null;
+    if (Date.now() - lastSearch > IDLE_MS) return;
+    await warmStartpage().catch(() => {});
+    keepWarm();
+  }, PASS_TTL_MS - 30 * 1000);
 }
 
 export function parseStartpageHtml(html) {
@@ -165,5 +195,6 @@ export default async function searchStartpage(query, page = 0, filters = {}) {
 
   const items = parseStartpageHtml(html);
   if (!items.length) throw new Error("startpage returned no results");
+  keepWarm();
   return shape(items, items.length >= 8);
 }

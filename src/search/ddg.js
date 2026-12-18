@@ -80,25 +80,62 @@ const shape = (items) => ({
   },
 });
 
+// A Tor circuit is picked at random per request, and the slow ones (3 to 5
+// seconds, against about 1.6 for a good one) set how long a search takes. If
+// the first request is still out after HEDGE_MS, ask once more on another
+// circuit and keep whichever answers first; a failure starts the second at
+// once. At most two requests per search.
+export const HEDGE_MS = 2000;
+
+export const hedged = (ask, ms = HEDGE_MS) =>
+  new Promise((resolve, reject) => {
+    const ctrls = [];
+    let fails = 0;
+    let timer;
+    const start = () => {
+      clearTimeout(timer);
+      if (ctrls.length >= 2) return;
+      const ctrl = new AbortController();
+      ctrls.push(ctrl);
+      ask(ctrl.signal).then(
+        (value) => {
+          clearTimeout(timer);
+          for (const c of ctrls) if (c !== ctrl) c.abort();
+          resolve(value);
+        },
+        (error) => {
+          if (++fails >= 2) {
+            clearTimeout(timer);
+            reject(error);
+          } else start();
+        },
+      );
+      if (ctrls.length < 2) timer = setTimeout(start, ms);
+    };
+    start();
+  });
+
 export default async function searchDdg(query, page = 0, relay) {
   if (!relay?.url || !relay?.secret)
     throw new Error("ddg relay not configured");
   if (page > 0)
     return { more_results_available: false, results: emptyResults() };
-  const res = await fetch(relay.url, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-relay-secret": relay.secret,
-    },
-    body: JSON.stringify({ query }),
-    signal: AbortSignal.timeout(20000),
-  });
-  if (!res.ok)
-    throw Object.assign(new Error(`ddg relay http ${res.status}`), {
-      blocked: res.status === 429,
+  const html = await hedged(async (signal) => {
+    const res = await fetch(relay.url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-relay-secret": relay.secret,
+      },
+      body: JSON.stringify({ query }),
+      signal,
     });
-  const html = await res.text();
+    if (!res.ok)
+      throw Object.assign(new Error(`ddg relay http ${res.status}`), {
+        blocked: res.status === 429,
+      });
+    return res.text();
+  });
   if (isChallenge(html))
     throw Object.assign(new Error("ddg returned a challenge"), {
       blocked: true,
