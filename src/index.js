@@ -168,7 +168,14 @@ const webSearch = (payload, cookie, onPartial) =>
     ddgRelay: ddgRelay(),
     clearance: braveClearance(),
     interactive: true,
-    onPartial,
+    // the early list is shown and clicked before the final one, so its links
+    // need signing too or /go/ rejects them
+    onPartial:
+      onPartial &&
+      (async (early) => {
+        await signCloaked(early, env.JWT_SECRET);
+        onPartial(early);
+      }),
   });
 
 const startWebJob = (payload, cookie) => {

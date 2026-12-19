@@ -16,3 +16,10 @@ test("the finished list is not swapped in once the reader has touched the page",
   expect(src).toMatch(/if \(!touched && scrollY < 120/);
   expect(src).toMatch(/\["pointerdown", "keydown", "wheel", "touchstart"\]/);
 });
+
+test("the early results are signed before they are handed out", () => {
+  const server = readFileSync(new URL("./index.js", import.meta.url), "utf8");
+  expect(server).toMatch(
+    /await signCloaked\(early, env\.JWT_SECRET\);\s*onPartial\(early\)/,
+  );
+});
