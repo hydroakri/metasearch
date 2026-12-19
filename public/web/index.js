@@ -3785,6 +3785,9 @@ import { menuPicker } from "../web/menu.js";
     const results = data.results;
     const frag = document.createDocumentFragment();
 
+    // the entity box lives outside the sidebar, so a re-render (the finished
+    // list can bring a different infobox) must clear the old one itself
+    for (const old of document.querySelectorAll(".entity-wrap")) old.remove();
     const infobox = renderInfobox(results.infobox);
     if (infobox?.classList.contains("entity")) {
       const wrap = document.createElement("section");
@@ -4153,6 +4156,12 @@ import { menuPicker } from "../web/menu.js";
   // the search running; swap in the finished list when it is ready. A reader
   // who has already scrolled keeps their place: only results not shown yet are
   // added at the end.
+  let touched = false;
+  for (const type of ["pointerdown", "keydown", "wheel", "touchstart"])
+    addEventListener(type, () => (touched = true), {
+      passive: true,
+      once: true,
+    });
   const applyFinished = (done) => {
     if (!done?.results) return;
     const box = document.getElementById("results-all");
@@ -4166,7 +4175,8 @@ import { menuPicker } from "../web/menu.js";
     normalize();
     hasMoreResults = data.more_results_available !== false;
     refillWhenLow(data);
-    if (scrollY < 120 && !box.contains(document.activeElement)) {
+    // swapping the list under a pointer that is already pressed drops the click
+    if (!touched && scrollY < 120 && !box.contains(document.activeElement)) {
       box.replaceChildren(renderAllTab());
       document.getElementById("sidebar").replaceChildren(renderSidebar());
       showGeniusInstantAnswer();
