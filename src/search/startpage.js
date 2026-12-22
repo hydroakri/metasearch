@@ -41,7 +41,47 @@ const text = (html) =>
 const cookiesOf = (resp) =>
   resp.headers.getSetCookie().map((c) => c.split(";")[0]);
 
-async function get(path, cookie, options = {}) {
+// Searches can go out through the same relay as duckduckgo's (over Tor, from an
+// address Startpage does not treat as a datacenter one). The pass is bound to
+// the egress address, so every request of one pass goes through one Tor
+// circuit, named by a session id the relay turns into its SOCKS login.
+let session = null;
+const SESSION_MS = PASS_TTL_MS;
+
+const relaySession = () => {
+  if (!session || session.until < Date.now())
+    session = {
+      id: [...crypto.getRandomValues(new Uint8Array(8))]
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join(""),
+      until: Date.now() + SESSION_MS,
+    };
+  return session.id;
+};
+
+async function viaRelay(relay, path, cookie) {
+  const res = await fetch(relay.url.replace(/\/ddg$/, "/sp"), {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-relay-secret": relay.secret,
+    },
+    body: JSON.stringify({ session: relaySession(), path, cookie: cookie || "" }),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (!res.ok) {
+    session = null;
+    throw new Error(`startpage relay http ${res.status}`);
+  }
+  const { status, cookies = [], location, body = "" } = await res.json();
+  const headers = new Headers();
+  for (const c of cookies) headers.append("set-cookie", c);
+  if (location) headers.set("location", location);
+  return new Response(status === 302 ? null : body, { status, headers });
+}
+
+async function get(path, cookie, options = {}, relay = null) {
+  if (relay) return viaRelay(relay, path, cookie);
   return fetch(BASE + path, {
     headers: { "user-agent": UA, ...(cookie && { cookie }) },
     redirect: "manual",
@@ -50,7 +90,7 @@ async function get(path, cookie, options = {}) {
   });
 }
 
-async function clear(html, seed, target) {
+async function clear(html, seed, target, relay = null) {
   const parsed = JSON.parse(html.match(CHALLENGE_RE)?.[1] ?? "null");
   if (!parsed?.challenge || parsed.rules?.algorithm !== "fast")
     throw Object.assign(new Error("startpage challenge not supported"), {
@@ -71,6 +111,8 @@ async function clear(html, seed, target) {
   const resp = await get(
     `/.within.website/x/cmd/anubis/api/pass-challenge?${qs}`,
     seed.join("; "),
+    {},
+    relay,
   );
   const cookies = [...seed, ...cookiesOf(resp)];
   if (resp.status !== 302 || cookies.length <= seed.length)
@@ -80,13 +122,14 @@ async function clear(html, seed, target) {
   return cookies.join("; ");
 }
 
-export async function warmStartpage() {
-  const resp = await get("/", null);
+export async function warmStartpage(relay = null) {
+  const resp = await get("/", null, {}, relay);
   const html = await resp.text();
   if (!CHALLENGE_RE.test(html)) return;
   pass = {
-    cookie: await clear(html, cookiesOf(resp), "/"),
+    cookie: await clear(html, cookiesOf(resp), "/", relay),
     until: Date.now() + PASS_TTL_MS,
+    via: relay ? "relay" : "direct",
   };
 }
 
@@ -157,7 +200,23 @@ const shape = (items, more) => ({
 const SAFE = { off: "none", moderate: "moderate", strict: "heavy" };
 const TIME = { pd: "d", pw: "w", pm: "m", py: "y" };
 
-export default async function searchStartpage(query, page = 0, filters = {}) {
+export default async function searchStartpage(
+  query,
+  page = 0,
+  filters = {},
+  relay = null,
+) {
+  if (relay?.url && relay?.secret) {
+    try {
+      return await searchOnce(query, page, filters, relay);
+    } catch {
+      // the relay is down, too slow or not updated yet: go out directly
+    }
+  }
+  return searchOnce(query, page, filters, null);
+}
+
+async function searchOnce(query, page, filters, relay) {
   const params = new URLSearchParams({ q: query });
   if (page > 0) params.set("page", String(page + 1));
   if (SAFE[filters.safe]) params.set("qadf", SAFE[filters.safe]);
@@ -166,8 +225,12 @@ export default async function searchStartpage(query, page = 0, filters = {}) {
 
   let html;
   for (let round = 0; round < 2; round++) {
-    const cookie = pass && pass.until > Date.now() ? pass.cookie : null;
-    const resp = await get(target, cookie);
+    const via = relay ? "relay" : "direct";
+    const cookie =
+      pass && pass.until > Date.now() && (pass.via ?? "direct") === via
+        ? pass.cookie
+        : null;
+    const resp = await get(target, cookie, {}, relay);
     html = await resp.text();
     if (resp.status === 429 || resp.status === 403)
       throw Object.assign(new Error(`startpage ${resp.status}`), {
@@ -179,14 +242,23 @@ export default async function searchStartpage(query, page = 0, filters = {}) {
       throw Object.assign(new Error("startpage challenge looped"), {
         blocked: true,
       });
-    pass = {
-      cookie: await clear(html, cookiesOf(resp), target),
-      until: Date.now() + PASS_TTL_MS,
-    };
+    // A search without a pass is given a much harder challenge than the home
+    // page (difficulty 6 against 4 from the oci address, which takes seconds
+    // and usually runs out of nonces), and the pass from the home page is
+    // accepted for searches. So fetch the pass there, and only solve this
+    // challenge when the home page does not give one.
+    await warmStartpage(relay).catch(() => {});
+    if (!pass)
+      pass = {
+        cookie: await clear(html, cookiesOf(resp), target, relay),
+        until: Date.now() + PASS_TTL_MS,
+        via,
+      };
   }
 
   const items = parseStartpageHtml(html);
   if (!items.length) throw new Error("startpage returned no results");
-  keepWarm();
+  // the keep-warm refresh goes out directly, which only helps direct searches
+  if (!relay) keepWarm();
   return shape(items, items.length >= 8);
 }

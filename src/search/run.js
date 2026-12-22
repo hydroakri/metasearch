@@ -225,7 +225,7 @@ export async function runSearch({
     else if (eng === "exa") attempt = await searchExa(q, page, relaySecret);
     else if (eng === "duckduckgo") attempt = await searchDdg(q, page, ddgRelay);
     else if (eng === "startpage")
-      attempt = await searchStartpage(q, page, filters);
+      attempt = await searchStartpage(q, page, filters, ddgRelay);
     else if (eng === "browserbase") attempt = await searchBrowserbase(q, page);
     else
       attempt = await searchMixed(q, page, {
