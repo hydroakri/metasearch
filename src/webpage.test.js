@@ -8,7 +8,7 @@ const src = readFileSync(
 
 test("re-rendering the sidebar clears the entity box it put outside the sidebar", () => {
   expect(src).toMatch(
-    /querySelectorAll\("\.entity-wrap"\)\) old\.remove\(\);\s*const infobox = renderInfobox/,
+    /querySelectorAll\("\.entity-wrap"\)\) old\.remove\(\);\s*let infobox = renderInfobox/,
   );
 });
 

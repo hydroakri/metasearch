@@ -89,13 +89,18 @@ const text = (r) => r.description || r.snippet || "";
 const empty = (v) =>
   v === null || v === undefined || v === "" || (Array.isArray(v) && !v.length);
 
+// these send markup (<strong>) in their descriptions, the others plain text;
+// a result can say so itself, as duckduckgo's differ by how they were fetched
+const HTML_ENGINES = ["brave", "bing", "duckduckgo"];
+const isHtml = (r, engine) => r.desc_html ?? HTML_ENGINES.includes(engine);
+
 function absorb(origin, other, engine) {
   if (other.title && other.title.length > (origin.result.title || "").length)
     origin.result.title = other.title;
   if (text(other).length > text(origin.result).length) {
     origin.result.description = text(other);
     origin.result.snippet = text(other);
-    origin.html = engine === "brave";
+    origin.html = isHtml(other, engine);
   }
   for (const [k, v] of Object.entries(other)) {
     if (k !== "url" && empty(origin.result[k]) && !empty(v))
@@ -135,7 +140,7 @@ export function mergeRuns(runs) {
           result: { ...r },
           engines: [engine],
           positions: [position],
-          html: engine === "brave",
+          html: isHtml(r, engine),
           order: entries.length,
         };
         entries.push(entry);

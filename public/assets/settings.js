@@ -56,6 +56,9 @@ export const prefs = {
   get thumbs() {
     return store.get("ms-thumbs") !== "0";
   },
+  get loadBar() {
+    return store.get("ms-loadbar") !== "0";
+  },
   get imageButton() {
     return store.get("ms-imgbtn") === "1";
   },
@@ -132,6 +135,7 @@ const settingsLink = () => {
     ...(prefs.highlight ? {} : { h: 0 }),
     ...(prefs.bold ? {} : { b: 0 }),
     ...(prefs.thumbs ? {} : { th: 0 }),
+    ...(prefs.loadBar ? {} : { lb: 0 }),
     ...(prefs.imageButton ? { img: 1 } : {}),
     ...(store.get("ms-wp-fx") ? { wf: store.get("ms-wp-fx") } : {}),
     ...(Object.keys(domains).length ? { d: domains } : {}),
@@ -226,11 +230,7 @@ const searchSection = () =>
       el(
         "span",
         { className: "mss-text" },
-        el("span", { className: "mss-label", textContent: "safe search" }),
-        el("span", {
-          className: "mss-desc",
-          textContent: "filters explicit results from web, images and news",
-        }),
+        el("span", { className: "mss-label", textContent: "safe search" })
       ),
       segmented(
         "safe search",
@@ -290,6 +290,10 @@ const resultsSection = () =>
     ),
     toggle("show thumbnails next to results", "", prefs.thumbs, (on) => {
       store.set("ms-thumbs", on ? "" : "0");
+      changed();
+    }),
+    toggle("show loading indicator", "", prefs.loadBar, (on) => {
+      store.set("ms-loadbar", on ? "" : "0");
       changed();
     }),
   );
@@ -938,7 +942,7 @@ const appearanceSection = () => {
     const tile = el(
       "button",
       { type: "button", className: "mss-mascot", title: m },
-      el("img", { src: `/s/${m}.webp`, alt: "" }),
+      el("img", { src: `/s/mascots/${m}.webp`, alt: "" }),
       el("span", { textContent: m }),
     );
     tile.addEventListener("click", () => {
@@ -947,7 +951,7 @@ const appearanceSection = () => {
       else d.dataset.mascot = m;
       store.set("ms-mascot", m === "teto" ? "" : m);
       for (const f of document.querySelectorAll("link[rel~=icon]"))
-        f.href = `/s/${m}.webp`;
+        f.href = `/s/mascots/${m}.webp`;
       sync();
       changed();
     });
@@ -1002,7 +1006,7 @@ const appearanceSection = () => {
       "button",
       { type: "button", className: "mss-retro-tile", title: text },
       el("img", {
-        src: `/s/retro-${v || "none"}-thumb.webp`,
+        src: `/s/retro/${v || "none"}/thumb.webp`,
         alt: "",
         loading: "lazy",
       }),
@@ -1207,6 +1211,7 @@ const linkSection = () => {
       "ms-highlight",
       "ms-bold",
       "ms-thumbs",
+      "ms-loadbar",
       "ms-imgbtn",
       "ms-domains",
       "ms-lenses",

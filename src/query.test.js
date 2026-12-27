@@ -51,14 +51,12 @@ test("resolveSearchPage maps tab bangs to pageType for GET / jwt", () => {
   expect(resolveSearchPage("!i cats", "news").pageType).toBe("images");
 });
 
-test("GET / signs jwt with pageType not raw type", () => {
+test("GET / searches with pageType not raw type", () => {
   const src = readFileSync(new URL("./index.js", import.meta.url), "utf8");
-  // the token's payload is built once as jwtPayload, then signed
   expect(src).toMatch(
-    /jwtPayload\s*=\s*\{\s*s:\s*qSafe,\s*t:\s*pageType\s*\|\|\s*type\s*[,}]/,
+    /payload\s*=\s*\{\s*s:\s*qSafe,\s*t:\s*pageType\s*\|\|\s*type\s*[,}]/,
   );
-  expect(src).toMatch(/sign\(\s*\{\s*\.\.\.jwtPayload/);
-  expect(src).not.toMatch(/sign\(\{\s*s:\s*qSafe,\s*t:\s*type\s*\}/);
+  expect(src).not.toMatch(/payload\s*=\s*\{\s*s:\s*qSafe,\s*t:\s*type\s*[,}]/);
 });
 
 test("forums lens adds include sites to engine query", () => {
@@ -132,4 +130,31 @@ test("negated operators stay negated in the engine query", () => {
     "rust -filetype:pdf -intitle:jobs",
   );
   expect(parseQuery("foo.site:bar").engineQuery).toBe("foo.site:bar");
+});
+
+test("bangs match in any case and leave the rest of the query alone", () => {
+  expect(checkBang("!R cats")).toBe("https://www.reddit.com/search?q=cats");
+  expect(checkBang("cats $& !r")).toBe(
+    "https://www.reddit.com/search?q=cats%20%24%26",
+  );
+  expect(checkBang("!constructor cats")).toBeUndefined();
+});
+
+test("words that name object properties aren't tab bangs", () => {
+  const p = parseQuery("java constructor!");
+  expect(p.tab).toBe(null);
+  expect(p.query).toBe("java constructor!");
+});
+
+test("quoted operator values keep their quotes", () => {
+  expect(parseQuery('x intitle:"foo bar"').engineQuery).toBe(
+    'x intitle:"foo bar"',
+  );
+});
+
+test("malformed lens fields are dropped", () => {
+  const { engineQuery } = parseQuery("cats", {
+    lens: { includeSites: "reddit.com", excludeSites: 5, filetype: {} },
+  });
+  expect(engineQuery).toBe("cats site:reddit.com");
 });

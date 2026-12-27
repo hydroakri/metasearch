@@ -33,7 +33,15 @@ const withBrave = (handler) => {
   return calls;
 };
 const page = () => new Response("<html>results</html>", { status: 200 });
-const refused = () => new Response("", { status: 429 });
+// brave's 429 carries a proof-of-work challenge when a token would help
+const refused = () =>
+  new Response(
+    JSON.stringify({
+      type: "data",
+      nodes: [{ type: "data", data: [{ challengeSet: 1 }, { set_token: 2 }, "s"] }],
+    }),
+    { status: 429 },
+  );
 const tokenOf = (cookie) => /captcha=([^;]+)/.exec(cookie)?.[1];
 
 test("claimToken hands out each token once and then runs dry", async () => {

@@ -18,5 +18,5 @@ const esc = (s) =>
 
 export const opensearchXml = (origin) => {
   const host = new URL(origin).host;
-  return `<?xml version="1.0" encoding="UTF-8"?><OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/"><ShortName>${esc(host)}</ShortName><InputEncoding>UTF-8</InputEncoding><Image width="16" height="16">${esc(origin)}/s/teto.png</Image><Url type="text/html" method="GET" template="${esc(origin)}/?q={searchTerms}"/></OpenSearchDescription>`;
+  return `<?xml version="1.0" encoding="UTF-8"?><OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/"><ShortName>${esc(host)}</ShortName><InputEncoding>UTF-8</InputEncoding><Image width="16" height="16">${esc(origin)}/favicon.ico</Image><Url type="text/html" method="GET" template="${esc(origin)}/?q={searchTerms}"/></OpenSearchDescription>`;
 };

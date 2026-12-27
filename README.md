@@ -1,9 +1,9 @@
 <p align="center">
-  <img src="/public/assets/teto.webp" width="100" height="100" alt="Teto">
+  <img src="/public/assets/mascots/teto.webp" width="100" height="100" alt="Teto">
   <br>
 
   <p align="center">
-    search the web without AI slop. pretty, fast,<br> privacy-friendly metasearch engine.
+    search the web without slop. pretty, fast,<br> privacy-friendly metasearch engine.
     <br>
     <strong><a href="#installation">start searching! »</a></strong>
   </p>
@@ -11,7 +11,7 @@
 
 <br>
 
-![demo](./public/assets/demo.png)
+![metasearch results for kasane teto](./public/assets/demo.webp)
 
 <br>
 

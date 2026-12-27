@@ -1,19 +1,14 @@
 import { env } from "cloudflare:workers";
+import { decodeEntities } from "../entities.js";
 
 const UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
-const HEADERS = { "user-agent": UA, "accept-language": "en-US,en;q=0.9" };
+export const HEADERS = {
+  "user-agent": UA,
+  "accept-language": "en-US,en;q=0.9",
+};
 const TIMEOUT = 12000;
 const LIMIT = 40;
-
-const unescapeHtml = (s) =>
-  s
-    .replaceAll("&quot;", '"')
-    .replaceAll("&#x27;", "'")
-    .replaceAll("&#39;", "'")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&amp;", "&");
 
 const absolute = (u) => (u?.startsWith("//") ? `https:${u}` : u || "");
 
@@ -180,7 +175,7 @@ const yandex = async ({ url, image }) => {
     .map((m) => m[1])
     .find((s) => s.includes("initialState") && s.includes("cbir"));
   if (!blob) throw new Error("no results state");
-  const st = JSON.parse(unescapeHtml(blob)).initialState;
+  const st = JSON.parse(decodeEntities(blob)).initialState;
   const text = st.cbirOcr?.plainText?.trim();
 
   return {
@@ -380,7 +375,7 @@ const bing = async ({ url, image, publicUrl }) => {
       },
     }),
   );
-  const res = await go(unescapeHtml(api), {
+  const res = await go(decodeEntities(api), {
     method: "POST",
     body: form,
     headers: {

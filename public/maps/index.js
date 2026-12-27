@@ -1,4 +1,4 @@
-(() => {
+const msRun = () => {
   if (!self.__ms) return;
   const ctx = self.__ms.data;
   const urlQuery = new URLSearchParams(window.location.search).get("q") || "";
@@ -18,8 +18,8 @@
   const SATELLITE_URL = "mapbox://styles/mapbox/satellite-streets-v12";
 
   const LIGHT_PRESETS = ["day", "dusk", "night"];
-  const THUMB_PLAIN_SRC = "/s/mp-plain.svg";
-  const THUMB_SATELLITE_SRC = "/s/mp-satellite.svg";
+  const THUMB_PLAIN_SRC = "/s/maps/mp-plain.svg";
+  const THUMB_SATELLITE_SRC = "/s/maps/mp-satellite.svg";
 
   let currentMode = "dusk";
   let lastLightMode = "dusk";
@@ -39,7 +39,9 @@
     bearing: -15,
     style: STANDARD_URL,
     hash: true,
+    attributionControl: false,
   });
+  map.addControl(new mapboxgl.AttributionControl({ compact: false }));
 
   const layers = document.getElementById("map-layers");
   const layersThumb = document.getElementById("map-layers-thumb");
@@ -197,6 +199,8 @@
     e.preventDefault();
     const q = input.value.trim();
     if (!q) return;
+    clearTimeout(searchTimer);
+    searchSeq++;
     suggestionsEl.classList.remove("open");
     if (activeIdx >= 0 && currentSuggestions[activeIdx]) {
       selectSuggestion(currentSuggestions[activeIdx]);
@@ -244,11 +248,7 @@
       const coord = [c.lng, c.lat];
 
       const token = galileoEncode(
-        JSON.stringify([
-          coord[0],
-          btoa(q.trim()).split("").reverse().join(""),
-          coord[1],
-        ]),
+        JSON.stringify([coord[0], galileoEncodeName(q.trim()), coord[1]]),
       );
 
       const r = await fetch("/m", {
@@ -261,7 +261,9 @@
       });
       if (seq !== searchSeq) return;
       const data = await r.json();
-      currentSuggestions = data.suggestions || [];
+      currentSuggestions = (data.suggestions || []).map(
+        ([coords, name, place]) => ({ coords, name, place }),
+      );
       activeIdx = -1;
       renderSuggestions();
     } catch (err) {
@@ -277,13 +279,6 @@
     }
     currentSuggestions.forEach((s) => {
       const el = document.createElement("div");
-      s = {
-        coords: s[0],
-        name: s[1],
-        place: s[2],
-        poi: s[3],
-      };
-
       el.className = "map-sug";
       el.innerHTML = `
         <div class="ic">
@@ -296,7 +291,7 @@
       el.onclick = () => selectSuggestion(s);
       suggestionsEl.appendChild(el);
     });
-    suggestionsEl.classList.add("open");
+    if (document.activeElement === input) suggestionsEl.classList.add("open");
   }
 
   function goTo(lng, lat) {
@@ -872,4 +867,6 @@
     runSearch(initialQuery);
     smartGoto(initialQuery);
   }
-})();
+};
+if (self.__ms) msRun();
+else self.__msRun = msRun;

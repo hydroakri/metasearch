@@ -1,8 +1,3 @@
-const MAPBOX_TOKEN =
-  "pk.eyJ1IjoiY2hyaXN3aG9uZ21hcGJveCIsImEiOiJjbDl6bzJ6N3EwMGczM3BudjZmbm5yOXFnIn0.lPhc5Z5H3byF_gf_Jz48Ug";
-
-const MAPBOX_REFERER = "https://labs.mapbox.com/";
-
 const httpUrl = (u) => {
   if (typeof u !== "string" || !u.trim()) return null;
   const full = /^[a-z][a-z0-9+.-]*:/i.test(u)
@@ -67,7 +62,10 @@ function tokenMatches(qToken, tokens) {
   return false;
 }
 
-function rerankByQueryContext(results, query) {
+export function rerankByQueryContext(results, query) {
+  const plain = (s) => [...tokenize(s)].join(" ");
+  const wanted = plain(query);
+  const exact = results.map((r) => plain(r.name) === wanted);
   const qTokens = [...tokenize(query)];
   if (qTokens.length === 0 || results.length === 0) return results;
 
@@ -82,7 +80,7 @@ function rerankByQueryContext(results, query) {
       }
     }
   }
-  if (locationHintTokens.length === 0) return results;
+  if (locationHintTokens.length === 0 && !exact.includes(true)) return results;
 
   const scored = results.map((r, i) => {
     const pt = resultPlaceTokens[i];
@@ -90,35 +88,80 @@ function rerankByQueryContext(results, query) {
     return { r, i, hits };
   });
 
-  return scored.sort((a, b) => b.hits - a.hits || a.i - b.i).map((s) => s.r);
+  return scored
+    .sort((a, b) => exact[b.i] - exact[a.i] || b.hits - a.hits || a.i - b.i)
+    .map((s) => s.r);
 }
 
-export async function mapboxSearch(q, proximity) {
-  const url = new URL("https://api.mapbox.com/search/searchbox/v1/forward");
-  url.searchParams.set("q", q);
-  url.searchParams.set("limit", "8");
-  url.searchParams.set("language", "en");
-  url.searchParams.set("access_token", MAPBOX_TOKEN);
-  if (proximity) url.searchParams.set("proximity", proximity);
+export const parsePhoton = (data) => {
+  const seen = new Set();
+  return (data?.features || []).flatMap((f) => {
+    const p = f.properties || {};
+    const street = [p.housenumber, p.street].filter(Boolean).join(" ");
+    const name = p.name || street;
+    const place = [
+      ...new Set([p.name ? street : "", p.city, p.state, p.country]),
+    ]
+      .filter((part) => part && part !== name)
+      .join(", ");
+    const id = `${name}|${place}`;
+    if (!name || !f.geometry?.coordinates || seen.has(id)) return [];
+    seen.add(id);
+    return [{ name, place, coords: f.geometry.coordinates }];
+  });
+};
 
-  const r = await fetchWithTimeout(
-    url,
-    {
-      headers: { Referer: MAPBOX_REFERER, "User-Agent": BROWSER_UA },
-    },
-    4000,
+export const parseArcgis = (data) =>
+  (data?.candidates || []).flatMap(({ address, location, attributes: a }) => {
+    const name = a?.PlaceName || address;
+    const place = a?.PlaceName ? a.Place_addr : a?.LongLabel;
+    return name && location
+      ? [{ name, place: place || "", coords: [location.x, location.y] }]
+      : [];
+  });
+
+const placeSources = (q, lat, lng) => {
+  const near = Number.isFinite(lat) && Number.isFinite(lng);
+  const photon = new URL("https://photon.komoot.io/api/");
+  photon.search = new URLSearchParams({
+    q,
+    limit: "8",
+    lang: "en",
+    ...(near ? { lat, lon: lng, zoom: "10" } : {}),
+  });
+  const arcgis = new URL(
+    "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates",
   );
-  if (!r.ok) return [];
-  const data = await r.json();
-  const mapped = (data.features || []).map((f) => ({
-    id: f.properties?.mapbox_id || f.id || "",
-    name: f.properties?.name || "",
-    place: f.properties?.place_formatted || "",
-    full: f.properties?.full_address || f.properties?.place_formatted || "",
-    type: f.properties?.feature_type || "",
-    coords: f.geometry?.coordinates || null,
-  }));
-  return rerankByQueryContext(mapped, q);
+  arcgis.search = new URLSearchParams({
+    SingleLine: q,
+    maxLocations: "8",
+    outFields: "PlaceName,Place_addr,LongLabel",
+    langCode: "en",
+    f: "json",
+    ...(near ? { location: `${lng},${lat}` } : {}),
+  });
+  return [
+    [photon, parsePhoton],
+    [arcgis, parseArcgis],
+  ];
+};
+
+export async function placeSearch(q, lat, lng) {
+  let answered = false;
+  for (const [url, parse] of placeSources(q, lat, lng)) {
+    try {
+      const r = await fetchWithTimeout(
+        url,
+        { headers: { "User-Agent": "metasearch/1.0" } },
+        2500,
+      );
+      if (!r.ok) continue;
+      const found = parse(await r.json());
+      answered = true;
+      if (found.length) return rerankByQueryContext(found, q);
+    } catch {}
+  }
+  return answered ? [] : null;
 }
 
 function haversineMeters(a, b) {

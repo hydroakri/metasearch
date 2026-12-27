@@ -1,6 +1,6 @@
+import { decodeEntities } from "../entities.js";
 import braveData from "./braveData.js";
 import braveFetch from "./braveFetch.js";
-import { decodeEntities } from "./kagibot/parse.js";
 import markCloaked from "./uncloak.js";
 
 export const IMG_SIZES = ["small", "medium", "large"];
@@ -17,7 +17,7 @@ const layoutOf = (w, h) =>
 export default async function searchImages(
   query,
   page = 0,
-  { attempts, clearance, safe, size, layout } = {},
+  { attempts, clearance, safe, size, layout, region } = {},
 ) {
   const resp = await braveFetch(
     `https://search.brave.com/images?q=${encodeURIComponent(query)}${page ? `&offset=${page}` : ""}&source=web`,
@@ -29,9 +29,11 @@ export default async function searchImages(
       referrerPolicy: "strict-origin-when-cross-origin",
       method: "GET",
       sniffBlockPage: true,
+      data: true,
       attempts,
       clearance,
       safe,
+      region,
     },
   );
 

@@ -1,8 +1,11 @@
 import { parseQuery } from "../query.js";
 import { mergeRuns, rebuildMixed } from "./aggregate.js";
+import searchBing from "./bing.js";
 import searchBrowserbase from "./browserbase.js";
 import searchDdg from "./ddg.js";
 import ddgAnswer from "./ddgAnswer.js";
+import searchDdgRelay from "./ddgRelay.js";
+import { siteOf } from "./domain.js";
 import searchExa from "./exa.js";
 import searchImages, { IMG_LAYOUTS, IMG_SIZES } from "./images.js";
 import searchKagiWeb from "./kagi.js";
@@ -97,7 +100,12 @@ const rankFirstPage = (data) => {
     };
     const host = (r) =>
       (r.meta_url?.hostname || domain(r.url)).replace(/^www\./, "");
-    const depth = (r) => (r.meta_url?.path || "").length;
+    const depth = (r) =>
+      r.display_url
+        ? r.display_url.split(" › ").slice(1).join("/").length
+        : URL.canParse(r.url)
+          ? new URL(r.url).pathname.length - 1
+          : 0;
     const site = domain(data.results.infobox?.results?.[0]?.site || "");
     let official = -1;
     if (site)
@@ -111,7 +119,7 @@ const rankFirstPage = (data) => {
     const head = [];
     const tail = [];
     for (const r of ranked) {
-      const d = host(r).split(".").slice(-2).join(".");
+      const d = siteOf(host(r));
       seen[d] = (seen[d] || 0) + 1;
       (seen[d] > 2 && head.length < 10 ? tail : head).push(r);
     }
@@ -169,6 +177,8 @@ export async function runSearch({
   size,
   layout,
   onPartial,
+  defer,
+  split = false,
 } = {}) {
   const filters = {
     safe: ["off", "moderate", "strict"].includes(safe) ? safe : undefined,
@@ -205,6 +215,7 @@ export async function runSearch({
   let powWanted = false;
   let skipped;
   let enginesUsed;
+  const viaRelay = Boolean(ddgRelay?.url && ddgRelay?.secret);
   const attemptOne = async (eng) => {
     let attempt;
     if (tab === "images")
@@ -212,6 +223,7 @@ export async function runSearch({
         attempts,
         clearance,
         safe: filters.safe,
+        region: filters.region,
         size: IMG_SIZES.includes(size) ? size : undefined,
         layout: IMG_LAYOUTS.includes(layout) ? layout : undefined,
       });
@@ -223,7 +235,11 @@ export async function runSearch({
       });
     else if (eng === "kagi") attempt = await searchKagiWeb(q, page, db);
     else if (eng === "exa") attempt = await searchExa(q, page, relaySecret);
-    else if (eng === "duckduckgo") attempt = await searchDdg(q, page, ddgRelay);
+    else if (eng === "bing") attempt = await searchBing(q, page, filters);
+    else if (eng === "duckduckgo")
+      attempt = viaRelay
+        ? await searchDdgRelay(q, page, ddgRelay)
+        : await searchDdg(q, page, filters);
     else if (eng === "startpage")
       attempt = await searchStartpage(q, page, filters, ddgRelay);
     else if (eng === "browserbase") attempt = await searchBrowserbase(q, page);
@@ -240,8 +256,8 @@ export async function runSearch({
     // an engine that can't apply an active filter is left out, or its results
     // would break the restriction. "off" restricts nothing and "moderate" is
     // what the other engines already do, so only "strict", a time range and a
-    // region count. brave takes all three, startpage everything but a region,
-    // the rest none of them
+    // region count. brave, bing and duckduckgo asked directly take all three,
+    // startpage everything but a region, the rest none of them
     const active = [
       ["strict safesearch", filters.safe === "strict", "safe"],
       ["a time range", Boolean(filters.time), "time"],
@@ -249,6 +265,8 @@ export async function runSearch({
     ].filter(([, on]) => on);
     const takes = {
       brave: ["safe", "time", "region"],
+      bing: ["safe", "time", "region"],
+      ...(viaRelay ? {} : { duckduckgo: ["safe", "time", "region"] }),
       startpage: ["safe", "time"],
     };
     const cannot = (e) =>
@@ -362,22 +380,44 @@ export async function runSearch({
   normalizeWeb(data);
 
   const lead = page === 0 && tab === "web" ? web?.[0] : null;
-  await Promise.race([
-    Promise.all([
-      page === 0 && data?.results?.infobox
-        ? enrichEntity(data.results.infobox, warm)
-        : null,
-      lead
-        ? wikiFile(lead)
-            .then((file) => {
-              if (file) data.results.file = file;
-            })
-            .catch(() => {})
-        : null,
-    ]),
-    new Promise((r) => setTimeout(r, 1000)),
+  const t1 = Date.now();
+  const enriching = Promise.all([
+    page === 0 && data?.results?.infobox
+      ? enrichEntity(data.results.infobox, warm)
+      : null,
+    lead
+      ? wikiFile(lead)
+          .then((file) => {
+            if (file) data.results.file = file;
+          })
+          .catch(() => {})
+      : null,
   ]);
+  let settled = false;
+  enriching.then(
+    () => {
+      settled = true;
+    },
+    () => {
+      settled = true;
+    },
+  );
+  defer?.(enriching.catch(() => {}));
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  await Promise.race([enriching, wait(split ? 40 : 600)]);
+  const box = data?.results?.infobox?.results?.[0];
+  let late;
+  if (split && box && !settled) {
+    box.pending = true;
+    late = Promise.race([enriching.catch(() => {}), wait(4000)]).then(() => ({
+      extract: box.extract,
+      facts: box.facts,
+      site: box.site,
+      sidebar: box.sidebar,
+    }));
+  }
 
+  const enrich = Date.now() - t1;
   if (page === 0) rankFirstPage(data);
 
   const first_result = parsed.firstResult ? firstWeb(data) : undefined;
@@ -401,6 +441,8 @@ export async function runSearch({
         }
       : {}),
     ...(answerFrom ? { answer_from: answerFrom } : {}),
+    timing: { engine: took, enrich },
+    late,
     ...(!aggregate && used !== order[0]
       ? {
           fallback_from: order[0],

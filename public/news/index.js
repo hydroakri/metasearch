@@ -1,6 +1,63 @@
-(() => {
+import { menuPicker, regionPicker } from "../web/menu.js";
+
+const msRun = () => {
+  new MutationObserver((records) => {
+    for (const { addedNodes } of records)
+      for (const node of addedNodes) {
+        if (node.nodeType !== 1) continue;
+        const imgs =
+          node.tagName === "IMG" ? [node] : node.querySelectorAll("img");
+        for (const img of imgs) {
+          if (img.complete) continue;
+          img.classList.add("img-wait");
+          const done = () => {
+            img.classList.remove("img-wait");
+            img.classList.add("img-fade");
+          };
+          img.addEventListener("load", done, { once: true });
+          img.addEventListener(
+            "error",
+            () => img.classList.remove("img-wait"),
+            {
+              once: true,
+            },
+          );
+        }
+      }
+  }).observe(document.documentElement, { childList: true, subtree: true });
   if (!self.__ms) return;
-  const captcha = () => import("/s/captcha.js");
+  const optionsBtn = document.querySelector("#options-btn");
+  const optionsPopup = document.querySelector("#options-popup");
+  const setOptionsOpen = (open) => {
+    if (!open && optionsPopup.contains(document.activeElement))
+      optionsBtn.focus({ preventScroll: true });
+    if (open) optionsPopup.classList.remove("sub");
+    optionsPopup.inert = !open;
+    optionsPopup.classList.toggle("visible", open);
+    optionsBtn.setAttribute("aria-expanded", String(open));
+  };
+  setOptionsOpen(false);
+  optionsBtn.setAttribute("aria-controls", "options-popup");
+  optionsBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setOptionsOpen(!optionsPopup.classList.contains("visible"));
+  });
+  document.addEventListener("mousedown", (e) => {
+    if (!optionsPopup.contains(e.target) && !optionsBtn.contains(e.target))
+      setOptionsOpen(false);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !optionsPopup.classList.contains("visible"))
+      return;
+    e.preventDefault();
+    setOptionsOpen(false);
+  });
+  const { addSub } = menuPicker(
+    optionsPopup,
+    matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  regionPicker(addSub, document.querySelector("#region-row"));
+  const captcha = () => import("/s/pow/captcha.js");
   const solveCaptcha = async () => (await captcha()).solveCaptcha();
   const refillPool = async () =>
     (await captcha()).refill({ force: true }).catch(() => false);
@@ -80,10 +137,11 @@
       faviconImg.className = "news-result-favicon";
       faviconImg.alt = "";
       faviconImg.loading = "lazy";
-      faviconImg.onerror = () => {
-        faviconImg.style.display = "none";
-      };
-      header.append(faviconImg);
+      faviconImg.onerror = () => faviconImg.parentElement.remove();
+      const box = document.createElement("span");
+      box.className = "favicon-box";
+      box.append(faviconImg);
+      header.append(box);
     }
 
     const siteNameSpan = document.createElement("span");
@@ -345,4 +403,6 @@
       event.preventDefault();
     }
   });
-})();
+};
+if (self.__ms) msRun();
+else self.__msRun = msRun;

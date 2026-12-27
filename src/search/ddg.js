@@ -1,146 +1,95 @@
-import { emptyResults } from "./shape.js";
+import {
+  assemble,
+  decode,
+  favicon,
+  HEADERS,
+  host,
+  startExtras,
+  strongOnly,
+  text,
+} from "./extras.js";
+import { ddgRegion } from "./regions.js";
 
-// DuckDuckGo web results come through a small relay that fetches the
-// html.duckduckgo.com page over Tor and hands the HTML back unchanged (see
-// relay/ddg-relay.mjs). DuckDuckGo shows an image captcha to datacenter and
-// Cloudflare addresses, and does not to Tor exits (12 of 12 sampled exits
-// returned results). Parsing stays here, covered by a fixture test, so the
-// relay needs no change when the markup does.
+const TIME = { pd: "d", pw: "w", pm: "m", py: "y" };
+const SAFE = { strict: "1", moderate: "-1", off: "-2" };
 
-const ENTITIES = {
-  amp: "&",
-  lt: "<",
-  gt: ">",
-  quot: '"',
-  "#39": "'",
-  "#x27": "'",
+const realUrl = (href) => {
+  const raw = decode(href);
+  const full = raw.startsWith("//") ? `https:${raw}` : raw;
+  try {
+    const u = new URL(full);
+    return u.pathname === "/l/" ? u.searchParams.get("uddg") || "" : full;
+  } catch {
+    return "";
+  }
 };
 
-const decode = (s) =>
-  s.replace(/&(amp|lt|gt|quot|#39|#x27);/g, (_, e) => ENTITIES[e]);
-
-const text = (html) =>
-  decode(html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ")).trim();
-
-export const isChallenge = (html) =>
-  /anomaly-modal|challenge-form|anomaly\.js/.test(html);
-
-export function parseDdgHtml(html) {
-  const out = [];
-  for (const block of html.split('<div class="result results_links').slice(1)) {
-    if (/result--ad/.test(block.slice(0, 200))) continue;
-    const link = block.match(
-      /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/,
-    );
-    if (!link) continue;
-    const url = decode(link[1]);
-    if (!/^https?:\/\//.test(url)) continue;
-    // sponsored links go through this redirector (ddgs filters it the same way)
-    if (url.startsWith("https://duckduckgo.com/y.js?")) continue;
-    const title = text(link[2]);
-    if (!title) continue;
-    const snippet = text(
-      block.match(/<a[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/a>/)?.[1] ??
-        "",
-    );
-    out.push({ title, url, snippet });
+export const parseDdg = (html) => {
+  const parts = html.split(
+    /(?=<a [^>]*class=['"](?:result__a|result-link)['"])/,
+  );
+  const results = [];
+  for (const part of parts) {
+    const a = part.match(/^<a [^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/);
+    if (!a) continue;
+    const url = realUrl(a[1]);
+    if (!/^https?:\/\//.test(url) || /duckduckgo\.com\/y\.js/.test(url))
+      continue;
+    const h = host(url);
+    const snippet =
+      part.match(
+        /class=['"](?:result__snippet|result-snippet)['"][^>]*>([\s\S]*?)<\/(?:a|td)>/,
+      )?.[1] || "";
+    const description = strongOnly(snippet.replace(/<(\/?)b>/g, "<$1strong>"));
+    results.push({
+      title: text(a[2]) || h,
+      url,
+      description,
+      snippet: description,
+      age: null,
+      meta_url: { hostname: h, favicon: favicon(h) },
+      profile: { name: h, img: null },
+      thumbnail: null,
+      deep_results: null,
+      cluster: null,
+    });
   }
-  return out;
-}
+  return {
+    results,
+    more: /value="Next"|class="next_form"|Next Page/.test(html),
+  };
+};
 
-const shape = (items) => ({
-  more_results_available: false,
-  results: {
-    ...emptyResults(),
-    web: {
-      results: items.map((r) => {
-        let host = "";
-        try {
-          host = new URL(r.url).hostname.replace(/^www\./, "");
-        } catch {}
-        return {
-          title: r.title,
-          url: r.url,
-          snippet: r.snippet,
-          description: r.snippet,
-          age: null,
-          meta_url: host
-            ? {
-                hostname: host,
-                favicon: `https://icons.duckduckgo.com/ip3/${host}.ico`,
-              }
-            : null,
-          profile: host ? { name: host, img: null } : null,
-          thumbnail: null,
-          deep_results: null,
-          cluster: null,
-        };
-      }),
-    },
-  },
-});
-
-// A Tor circuit is picked at random per request, and the slow ones (3 to 5
-// seconds, against about 1.6 for a good one) set how long a search takes. If
-// the first request is still out after HEDGE_MS, ask once more on another
-// circuit and keep whichever answers first; a failure starts the second at
-// once. At most two requests per search.
-export const HEDGE_MS = 2000;
-
-export const hedged = (ask, ms = HEDGE_MS) =>
-  new Promise((resolve, reject) => {
-    const ctrls = [];
-    let fails = 0;
-    let timer;
-    const start = () => {
-      clearTimeout(timer);
-      if (ctrls.length >= 2) return;
-      const ctrl = new AbortController();
-      ctrls.push(ctrl);
-      ask(ctrl.signal).then(
-        (value) => {
-          clearTimeout(timer);
-          for (const c of ctrls) if (c !== ctrl) c.abort();
-          resolve(value);
-        },
-        (error) => {
-          if (++fails >= 2) {
-            clearTimeout(timer);
-            reject(error);
-          } else start();
-        },
-      );
-      if (ctrls.length < 2) timer = setTimeout(start, ms);
-    };
-    start();
+export default async function searchDdg(
+  query,
+  page = 0,
+  { safe, time, region } = {},
+) {
+  const params = new URLSearchParams({ q: query });
+  params.set("kl", ddgRegion(region));
+  params.set("kp", SAFE[safe] || SAFE.moderate);
+  if (TIME[time]) params.set("df", TIME[time]);
+  if (page > 0) {
+    params.set("s", String(page * 10));
+    params.set("dc", String(page * 10 + 1));
+  }
+  const extras = page === 0 ? startExtras(query) : null;
+  let status = 0;
+  for (const base of [
+    "https://html.duckduckgo.com/html/",
+    "https://lite.duckduckgo.com/lite/",
+  ]) {
+    const res = await fetch(`${base}?${params}`, {
+      headers: { ...HEADERS, referer: base },
+      signal: AbortSignal.timeout(6000),
+    }).catch(() => null);
+    status = res?.status || status;
+    if (!res?.ok) continue;
+    const { results, more } = parseDdg(await res.text());
+    if (results.length) return assemble(query, results, more, extras);
+  }
+  throw Object.assign(new Error(`duckduckgo refused (${status})`), {
+    status,
+    blocked: true,
   });
-
-export default async function searchDdg(query, page = 0, relay) {
-  if (!relay?.url || !relay?.secret)
-    throw new Error("ddg relay not configured");
-  if (page > 0)
-    return { more_results_available: false, results: emptyResults() };
-  const html = await hedged(async (signal) => {
-    const res = await fetch(relay.url, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-relay-secret": relay.secret,
-      },
-      body: JSON.stringify({ query }),
-      signal,
-    });
-    if (!res.ok)
-      throw Object.assign(new Error(`ddg relay http ${res.status}`), {
-        blocked: res.status === 429,
-      });
-    return res.text();
-  });
-  if (isChallenge(html))
-    throw Object.assign(new Error("ddg returned a challenge"), {
-      blocked: true,
-    });
-  const items = parseDdgHtml(html);
-  if (!items.length) throw new Error("ddg returned no results");
-  return shape(items);
 }

@@ -1,8 +1,14 @@
-import { menuPicker } from "../web/menu.js";
+import { menuPicker, regionPicker } from "../web/menu.js";
+import { targetUrl } from "../web/target.js";
 
-(() => {
+const msRun = () => {
   if (!self.__ms) return;
-  let isLoading, hasHadWebResult, firstWebThumb, spotifyShown;
+  let isLoading,
+    hasHadWebResult,
+    firstWebThumb,
+    spotifyShown,
+    videoShown,
+    ipShown;
   let webCount = 0;
   const currentQuery = new URLSearchParams(window.location.search).get("q");
 
@@ -54,12 +60,6 @@ import { menuPicker } from "../web/menu.js";
     }
     return patterns.find((p) => p.re.test(p.host ? host : url))?.rule;
   };
-  const targetUrl = (r) => {
-    const host = r.meta_url?.hostname;
-    if (!r.url?.startsWith("/go/") || !host) return r.url;
-    const path = (r.display_url || "").split(" › ").slice(1).join("/");
-    return `https://${host}/${path}`;
-  };
   const arrange = (list = []) => {
     const rules = domainRules();
     const rank = { raise: 0, lower: 2 };
@@ -91,7 +91,7 @@ import { menuPicker } from "../web/menu.js";
     true,
   );
 
-  const captcha = () => import("/s/captcha.js");
+  const captcha = () => import("/s/pow/captcha.js");
   const solveCaptcha = async () => (await captcha()).solveCaptcha();
   const engineChip = (label, aria, tipText) => {
     const chip = document.createElement("button");
@@ -190,6 +190,37 @@ import { menuPicker } from "../web/menu.js";
       )
       .replace(/^([A-Z][a-z]{2})[a-z]+ (\d+, \d{4})$/, "$1 $2");
 
+  new MutationObserver((records) => {
+    for (const { addedNodes } of records)
+      for (const node of addedNodes) {
+        if (node.nodeType !== 1) continue;
+        const imgs =
+          node.tagName === "IMG" ? [node] : node.querySelectorAll("img");
+        for (const img of imgs) {
+          if (img.complete) continue;
+          img.classList.add("img-wait");
+          const done = () => {
+            img.classList.remove("img-wait");
+            img.classList.add("img-fade");
+          };
+          img.addEventListener("load", done, { once: true });
+          img.addEventListener(
+            "error",
+            () => img.classList.remove("img-wait"),
+            {
+              once: true,
+            },
+          );
+        }
+      }
+  }).observe(document.documentElement, { childList: true, subtree: true });
+  const favBox = (img) => {
+    const box = document.createElement("span");
+    box.className = "favicon-box";
+    box.append(img);
+    return box;
+  };
+
   const loadThumb = (img, sources, fail) => {
     let i = 0;
     img.onerror = () => {
@@ -198,10 +229,14 @@ import { menuPicker } from "../web/menu.js";
       else fail();
     };
     img.onload = () => {
+      const src = img.currentSrc;
       if (
-        img.currentSrc.startsWith("https://external-content.duckduckgo.com/") &&
-        img.naturalWidth === 260 &&
-        img.naturalHeight === 180
+        (src.startsWith("https://external-content.duckduckgo.com/") &&
+          img.naturalWidth === 260 &&
+          img.naturalHeight === 180) ||
+        (src.startsWith("https://i.ytimg.com/") &&
+          img.naturalWidth === 120 &&
+          img.naturalHeight === 90)
       )
         img.onerror();
     };
@@ -659,9 +694,9 @@ import { menuPicker } from "../web/menu.js";
         const base = urlSource.split(".").slice(-2).join(".");
         const ddg = `https://external-content.duckduckgo.com/ip3/${base}.ico`;
         if (base && faviconImg.src !== ddg) faviconImg.src = ddg;
-        else faviconImg.remove();
+        else faviconImg.parentElement.remove();
       };
-      source.append(faviconImg);
+      source.append(favBox(faviconImg));
     }
 
     const siteNameSpan = document.createElement("span");
@@ -673,7 +708,7 @@ import { menuPicker } from "../web/menu.js";
     if (urlPath) {
       const urlPathSpan = document.createElement("span");
       urlPathSpan.className = "url-path";
-      urlPathSpan.textContent = urlPath;
+      urlPathSpan.textContent = urlPath.replace(" › home", "");
       source.append(urlPathSpan);
     }
 
@@ -691,7 +726,7 @@ import { menuPicker } from "../web/menu.js";
 
     const desc = document.createElement("p");
     desc.className = "result-desc";
-    if (r.desc_html ?? engine === "brave")
+    if (r.desc_html ?? ["brave", "bing", "duckduckgo"].includes(engine))
       desc.innerHTML = safeHtml(r.description);
     else desc.textContent = r.description || "";
     const extract = data.results?.infobox?.results?.[0]?.extract;
@@ -753,8 +788,11 @@ import { menuPicker } from "../web/menu.js";
         if (c.description) {
           const desc = document.createElement("div");
           desc.className = "link-cluster-desc";
-          // clusters only come from brave, which sends html in its text
-          if (engine === "brave" || r.engines?.includes("brave"))
+          // in a merged list, clusters only come from brave
+          if (
+            ["brave", "bing", "duckduckgo"].includes(engine) ||
+            r.engines?.includes("brave")
+          )
             desc.innerHTML = safeHtml(c.description);
           else desc.textContent = c.description;
           item.append(desc);
@@ -794,8 +832,17 @@ import { menuPicker } from "../web/menu.js";
     if (cloakedHost) article.dataset.display = r.display_url;
     article.append(content);
 
+    const infoPicks =
+      r === data.results?.web?.results?.[0] && data.results?.infobox
+        ? pickInfoboxImages(data.results.infobox.results?.[0]?.images)
+        : null;
+    const infoboxTakesThumb =
+      infoPicks &&
+      (infoPicks.every((p) => p.contain) ||
+        infoPicks.some((p) => p.src === safeUrl(thumb)));
     if (
       thumb &&
+      !infoboxTakesThumb &&
       pref("ms-thumbs") !== "0" &&
       (!hasHadWebResult || urlSource.endsWith("wikipedia.org"))
     ) {
@@ -812,22 +859,31 @@ import { menuPicker } from "../web/menu.js";
       article.append(thumbLink);
     }
 
-    if (!hasHadWebResult) {
-      const sourceHost = URL.canParse(url)
-        ? new URL(url).hostname.replace(/^www\./, "").toLowerCase()
-        : "";
+    if (webCount < 2) {
+      const real = targetUrl(r) || "";
+      const source = URL.canParse(real) ? new URL(real) : null;
+      const sourceHost = source?.hostname.replace(/^www\./, "") || "";
+      const embed = (el) => {
+        article.querySelector(".result-thumb-link")?.remove();
+        article.prepend(el);
+        article.classList.add("embedded-result");
+      };
 
-      if (sourceHost === "youtube.com" || sourceHost.endsWith(".youtube.com")) {
-        const videoIdMatch = url.match(/[?&]v=([^&]+)/);
+      if (
+        !videoShown &&
+        (sourceHost === "youtube.com" || sourceHost.endsWith(".youtube.com"))
+      ) {
+        const videoIdMatch = real.match(/[?&]v=([^&]+)/);
 
         if (videoIdMatch) {
           const videoId = videoIdMatch[1];
+          videoShown = true;
           const iframe = document.createElement("iframe");
           iframe.style.cssText = `width:100%;aspect-ratio:16/9;border-radius:6px;border:1px solid rgb(49, 50, 68);background-color:black;`;
           iframe.src = `https://www.youtube-nocookie.com/embed/${videoId}?enablejsapi=1`;
           iframe.allow = "encrypted-media";
           iframe.loading = "lazy";
-          iframe.referrerpolicy = "strict-origin-when-cross-origin";
+          iframe.referrerPolicy = "strict-origin-when-cross-origin";
 
           iframe.title = r.title || "video preview";
           iframe.allowFullscreen = true;
@@ -894,30 +950,31 @@ import { menuPicker } from "../web/menu.js";
         sourceHost === "polymarket.com" ||
         sourceHost.endsWith(".polymarket.com")
       ) {
-        const eventMatch = url.match(/\/event\/([^/?]+)/);
+        const eventMatch = real.match(/\/event\/([^/?]+)/);
         if (eventMatch) {
           const eventSlug = eventMatch[1];
           const iframe = document.createElement("iframe");
-          iframe.style.cssText = `width:100%;aspect-ratio:730/300;border-radius:1rem;`;
+          iframe.style.cssText = `width:100%;aspect-ratio:730/300;border:0;`;
           iframe.title = "polymarket-market-iframe";
           iframe.src = `https://embed.polymarket.com/market?event=${eventSlug}&rotate=true&theme=dark&liveactivity=true&buttons=false&border=true&width=730&height=300`;
           iframe.width = "730";
           iframe.height = "300";
           iframe.frameBorder = "0";
           iframe.loading = "lazy";
-          document.querySelector("#results-all").append(iframe);
-          article.classList.add("youtube-featured");
+          embed(iframe);
         }
       }
 
       if (
+        !ipShown &&
         ["whatismyipaddress.com", "whatismyip.com", "showmyip.com"].includes(
           sourceHost,
         ) &&
-        (u.pathname === "/" || u.pathname === "")
+        source.pathname === "/"
       ) {
+        ipShown = true;
         const ipFrame = document.createElement("div");
-        ipFrame.style.cssText = `width: 100%;border: 1px solid var(--surface0);border-radius: 8px;margin-bottom: 8px;padding: 16px;`;
+        ipFrame.style.cssText = `border-bottom: 1px solid var(--surface0);padding: 14px 11px;`;
         ipFrame.innerHTML = `<p style="margin-top: 0px;color: var(--subtext);margin-bottom: 10px;">your ip is:</p><p class="ip" style="font-size: 21px;margin: 0px;font-variant-numeric: tabular-nums lining-nums;font-weight: 500;">...</p><p style="margin: 0px;margin-top: 6px;font-size: 15px;color: var(--subtext);display: flex;align-items: center;gap: 6px;" class="ipdata">loading data...</p>`;
 
         (async () => {
@@ -927,27 +984,43 @@ import { menuPicker } from "../web/menu.js";
             )
           ).json();
 
-          ipFrame.querySelector(".ip").innerText = ip.ip;
-          ipFrame.querySelector(".ipdata").innerHTML =
-            `<img src="https://tiagozip.github.io/asn-data/logos/${ip.asn.number}.png" alt="Organization icon" style="width: 20px;height: 20px;border-radius: 4px;"> ${ip.asn.organization} (as${ip.asn.number}) // ${ip.city}, ${ip.country}`;
-        })();
+          ipFrame.querySelector(".ip").textContent = ip.ip;
+          const place = [ip.city, ip.country].filter(Boolean).join(", ");
+          const logo = Object.assign(new Image(20, 20), {
+            alt: "",
+            src: `https://tiagozip.github.io/asn-data/logos/${ip.asn?.number}.png`,
+            onerror: () => logo.remove(),
+          });
+          logo.style.borderRadius = "4px";
+          ipFrame
+            .querySelector(".ipdata")
+            .replaceChildren(
+              ...(ip.asn
+                ? [
+                    logo,
+                    `${ip.asn.organization} (as${ip.asn.number}) // ${place}`,
+                  ]
+                : [place]),
+            );
+        })().catch(() => {
+          ipFrame.remove();
+          article.classList.remove("embedded-result");
+        });
 
-        document.querySelector("#results-all").append(ipFrame);
+        embed(ipFrame);
       }
 
       if (sourceHost === "codepen.io") {
-        const codepenMatch = url.match(/codepen\.io\/([^/]+)\/pen\/([^/?]+)/);
+        const codepenMatch = real.match(/codepen\.io\/([^/]+)\/pen\/([^/?]+)/);
         if (codepenMatch) {
           const [, username, penId] = codepenMatch;
           const iframe = document.createElement("iframe");
-          iframe.style.cssText = `width:100%;aspect-ratio:560/300;border-radius:6px;border:1px solid rgb(49, 50, 68);`;
+          iframe.style.cssText = `width:100%;aspect-ratio:560/300;border:0;`;
           iframe.src = `https://codepen.io/${username}/embed/preview/${penId}?default-tabs=result&height=520`;
-          iframe.allow =
-            "accelerometer; camera; encrypted-media; geolocation; gyroscope; microphone";
+          iframe.allow = "accelerometer; encrypted-media; gyroscope";
           iframe.loading = "lazy";
           iframe.title = "CodePen Embed";
-          document.querySelector("#results-all").append(iframe);
-          article.classList.add("codepen-featured");
+          embed(iframe);
         }
       }
 
@@ -955,31 +1028,25 @@ import { menuPicker } from "../web/menu.js";
         sourceHost === "music.apple.com" ||
         sourceHost.endsWith(".music.apple.com")
       ) {
-        const appleMatch = url.match(/\/(album|playlist|song)\/([^?]+)/);
+        const appleMatch = real.match(/\/(album|playlist|song)\/([^?]+)/);
         if (appleMatch) {
-          const fullPath = url.split("music.apple.com")[1];
+          const fullPath = real.split("music.apple.com")[1];
           const iframe = document.createElement("iframe");
-          iframe.style.cssText = `width:100%;height:450px;border-radius:6px;border:1px solid rgb(49, 50, 68);`;
-          iframe.src = `https://embed.music.apple.com${fullPath}`;
+          iframe.style.cssText = `width:100%;height:450px;border:0;`;
+          const player = new URL(fullPath, "https://embed.music.apple.com");
+          player.searchParams.set("theme", "dark");
+          iframe.src = player.href;
           iframe.allow = "autoplay; encrypted-media";
           iframe.loading = "lazy";
-          document.querySelector("#results-all").append(iframe);
-          article.classList.add("apple-music-featured");
+          embed(iframe);
         }
       }
     }
 
     const spotifyMatch =
       !spotifyShown &&
-      webCount < 5 &&
-      (cloakedHost === "open.spotify.com"
-        ? r.display_url
-            .split("›")
-            .map((c) => c.trim())
-            .join("/")
-            .replace("open.spotify.com", "https://open.spotify.com")
-        : url
-      ).match(
+      webCount < 2 &&
+      targetUrl(r)?.match(
         /^https:\/\/open\.spotify\.com\/(?:intl-[\w-]+\/)?(track|album|artist|playlist|episode|show)\/([a-zA-Z0-9]{22})/,
       );
     if (spotifyMatch) {
@@ -1044,7 +1111,8 @@ import { menuPicker } from "../web/menu.js";
       faviconImg.className = "favicon";
       faviconImg.alt = "";
       faviconImg.loading = "lazy";
-      sourceEl.append(faviconImg);
+      faviconImg.onerror = () => faviconImg.parentElement.remove();
+      sourceEl.append(favBox(faviconImg));
     }
 
     const siteNameSpan = document.createElement("span");
@@ -1085,34 +1153,57 @@ import { menuPicker } from "../web/menu.js";
           ]
         : []),
       ...thumbSources(r.thumbnail, r.video?.thumbnail),
-      ...(/^https:\/\/(?:www\.|m\.)?facebook\.com\//.test(url)
+      ...(!ytId && url.startsWith("https://")
         ? [`/vthumb?u=${encodeURIComponent(url)}`]
         : []),
     ];
-    const thumb = thumbs[0] || "";
-    const duration = r.video?.duration || "";
+    if (/is not (?:currently )?available on this device/i.test(r.title || ""))
+      return null;
+    const duration = (() => {
+      const raw = String(r.video?.duration || "");
+      const iso = raw.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/);
+      const parts = iso
+        ? [iso[1], iso[2], iso[3]].map((n) => Number(n) || 0)
+        : raw.split(":").map(Number);
+      if (!raw || parts.some(Number.isNaN) || parts.length > 3) return "";
+      while (parts.length > 2 && !parts[0]) parts.shift();
+      const [head, ...rest] = parts;
+      if (!parts.some(Boolean)) return "";
+      return [
+        String(head),
+        ...rest.map((n) => String(n).padStart(2, "0")),
+      ].join(":");
+    })();
     const creator = r.video?.creator || "";
     const age = shortAge(r.age);
 
-    const thumbContainer = document.createElement("div");
+    const thumbContainer = document.createElement("a");
     thumbContainer.className = "video-thumb-container";
+    thumbContainer.href = url;
+    thumbContainer.tabIndex = -1;
+    thumbContainer.setAttribute("aria-hidden", "true");
 
-    if (thumb) {
+    const placeholder = () => {
+      const box = document.createElement("div");
+      box.className = "video-thumb-placeholder";
+      const icon = r.meta_url?.favicon || r.profile?.img;
+      if (icon) {
+        const fav = document.createElement("img");
+        fav.src = safeUrl(icon);
+        fav.alt = "";
+        fav.onerror = () => fav.remove();
+        box.append(fav);
+      }
+      return box;
+    };
+    if (thumbs.length) {
       const thumbImg = document.createElement("img");
       thumbImg.className = "video-thumb";
       thumbImg.alt = "";
       thumbImg.loading = "lazy";
-      loadThumb(thumbImg, thumbs, () => {
-        const placeholder = document.createElement("div");
-        placeholder.className = "video-thumb-placeholder";
-        thumbImg.replaceWith(placeholder);
-      });
+      loadThumb(thumbImg, thumbs, () => thumbImg.replaceWith(placeholder()));
       thumbContainer.append(thumbImg);
-    } else {
-      const placeholder = document.createElement("div");
-      placeholder.className = "video-thumb-placeholder";
-      thumbContainer.append(placeholder);
-    }
+    } else thumbContainer.append(placeholder());
 
     if (duration) {
       const durationSpan = document.createElement("span");
@@ -1125,7 +1216,12 @@ import { menuPicker } from "../web/menu.js";
     titleEl.href = url;
     titleEl.className = "result-title";
     const titleText = document.createElement("span");
-    titleText.textContent = r.title || "";
+    titleText.textContent = (r.title || "")
+      .replace(
+        /\s+[-|–]\s+(?:YouTube|TikTok|Vimeo|Dailymotion|Facebook|Instagram)$/i,
+        "",
+      )
+      .replace(/\s*[([【「][^)\]】」]*$/, "");
     titleEl.append(titleText);
 
     const creatorSpan = document.createElement("span");
@@ -1176,9 +1272,9 @@ import { menuPicker } from "../web/menu.js";
       fav.className = "favicon";
       fav.alt = "";
       fav.loading = "lazy";
-      fav.onerror = () => fav.remove();
+      fav.onerror = () => fav.parentElement.remove();
       fav.src = `https://external-content.duckduckgo.com/ip3/${host}.ico`;
-      source.append(fav);
+      source.append(favBox(fav));
     }
 
     const forumSpan = document.createElement("span");
@@ -1269,7 +1365,7 @@ import { menuPicker } from "../web/menu.js";
     };
     const start = () => {
       if (worker || !allowed()) return worker;
-      worker = new Worker("/s/undyne.js", { type: "module" });
+      worker = new Worker("/s/undyne/index.js", { type: "module" });
       worker.onmessage = ({ data }) => {
         const p = pending.get(data.id);
         pending.delete(data.id);
@@ -1395,8 +1491,8 @@ import { menuPicker } from "../web/menu.js";
       favicon.className = "favicon";
       favicon.alt = "";
       favicon.loading = "lazy";
-      favicon.onerror = () => favicon.remove();
-      source.append(favicon);
+      favicon.onerror = () => favicon.parentElement.remove();
+      source.append(favBox(favicon));
     }
     const host = document.createElement("span");
     host.className = "faq-source-host";
@@ -1490,8 +1586,19 @@ import { menuPicker } from "../web/menu.js";
     return section;
   };
 
+  const placeLike = (info) =>
+    (info.attributes || []).some((a) =>
+      /^(?:headquarters|industry|location|country|coordinates|highest point|elevation|area|population\b.*)$/i.test(
+        String(a?.[0] || "")
+          .replace(/<[^>]+>/g, "")
+          .replace(/:$/, "")
+          .trim(),
+      ),
+    );
+  const tool = document.getElementById("tool");
   const isEntity = (info) =>
-    !info?.sidebar &&
+    !tool.firstChild &&
+    !(info?.sidebar ?? placeLike(info)) &&
     info?.attributes?.length >= 3 &&
     info.images?.length > 0 &&
     !info.data?.answer &&
@@ -1690,7 +1797,13 @@ import { menuPicker } from "../web/menu.js";
 
     header.append(headerLeft);
 
-    renderInfoboxImagesAsync(info.images, box, header, info.url, entity);
+    box.imagesReady = renderInfoboxImagesAsync(
+      info.images,
+      box,
+      header,
+      info.url,
+      entity,
+    );
 
     box.append(header);
 
@@ -1781,7 +1894,7 @@ import { menuPicker } from "../web/menu.js";
         }
         if (!questionEl.querySelectorAll("pre code").length) return;
 
-        const { highlight } = await import("/s/sugar-high.js");
+        const { highlight } = await import("/s/vendor/sugar-high.js");
         questionEl.querySelectorAll("pre code").forEach((block) => {
           const code = block.textContent || "";
           block.innerHTML = highlight(code);
@@ -1920,26 +2033,46 @@ import { menuPicker } from "../web/menu.js";
               } else {
                 dd.innerHTML = safeHtml(attr[1]);
               }
+              if (info.filled && i < (info.facts?.length || 0))
+                row.classList.add("fact-in");
               row.append(dt, dd);
               dl.append(row);
             }
           }
         }
       }
+      if (entity && info.pending)
+        dl.prepend(
+          ...[62, 48, 70, 40].map((w) => {
+            const row = document.createElement("div");
+            row.className = "infobox-attr-row infobox-attr-sk";
+            row.setAttribute("aria-hidden", "true");
+            row.innerHTML = `<dt><span class="sk" style="width:${w + 20}%"></span></dt><dd><span class="sk" style="width:${w}%"></span></dd>`;
+            return row;
+          }),
+        );
 
       if (profiles.length) {
         const profilesSection = document.createElement("div");
         profilesSection.className = "infobox-profiles";
         if (hasHidden && !entity) profilesSection.classList.add("hidden");
 
+        const icons = entity && info.brand_icons;
+        const svg = (shape) =>
+          `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shape}</svg>`;
         for (const profile of entity ? profiles.slice(0, 6) : profiles) {
           const link = document.createElement("a");
           link.className = "infobox-profile";
-          link.href = profile.url;
+          link.href = safeUrl(profile.url);
           link.target = "_blank";
           link.rel = "noopener";
 
-          if (profile.img) {
+          const brand = (profile.name || profile.long_name || "")
+            .toLowerCase()
+            .replace(/^twitter$/, "x")
+            .replace(/[^a-z0-9]/g, "");
+          if (icons?.[brand]) link.innerHTML = svg(icons[brand]);
+          else if (profile.img) {
             const img = document.createElement("img");
             img.src = safeUrl(profile.img);
             img.alt = profile.name || profile.long_name || "";
@@ -1953,27 +2086,26 @@ import { menuPicker } from "../web/menu.js";
             const name = profile.name || profile.long_name || "";
             link.setAttribute("aria-label", name);
             link.title = name;
-            link.dataset.brand = name
-              .toLowerCase()
-              .replace(/^twitter$/, "x")
-              .replace(/[^a-z0-9]/g, "");
+            link.dataset.brand = brand;
+            if (icons && !link.firstChild) link.innerHTML = svg(icons.world);
           }
 
           profilesSection.append(link);
         }
         if (entity) {
           headerLeft.append(profilesSection);
-          import("/s/brand-icons.js")
-            .then(({ default: icons }) => {
-              for (const link of profilesSection.querySelectorAll(
-                ".infobox-profile",
-              )) {
-                const shape = icons[link.dataset.brand];
-                if (!shape && link.querySelector("img")) continue;
-                link.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shape || icons.world}</svg>`;
-              }
-            })
-            .catch(() => {});
+          if (!icons)
+            import("/s/widgets/brand-icons.js")
+              .then(({ default: all }) => {
+                for (const link of profilesSection.querySelectorAll(
+                  ".infobox-profile",
+                )) {
+                  const shape = all[link.dataset.brand];
+                  if (!shape && link.querySelector("img")) continue;
+                  link.innerHTML = svg(shape || all.world);
+                }
+              })
+              .catch(() => {});
         } else dl.append(profilesSection);
       }
 
@@ -2213,19 +2345,6 @@ import { menuPicker } from "../web/menu.js";
       }).observe(box);
     }
 
-    if (info.spotify?.id && !spotifyShown) {
-      spotifyShown = true;
-      const { type, id } = info.spotify;
-      const iframe = document.createElement("iframe");
-      iframe.className = `spotify-embed infobox-spotify ${type}`;
-      iframe.src = `https://open.spotify.com/embed/${type}/${encodeURIComponent(id)}?utm_source=metasearch`;
-      iframe.allow =
-        "autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture";
-      iframe.loading = "lazy";
-      iframe.title = `${info.title || "spotify"} on spotify`;
-      box.append(iframe);
-    }
-
     return box;
   };
 
@@ -2297,9 +2416,12 @@ import { menuPicker } from "../web/menu.js";
     if (!rich?.length) return null;
     const frag = document.createDocumentFragment();
 
+    const covered = tool.querySelector("[data-widget]");
     for (const item of rich) {
+      if (covered && item.subtype !== "news") continue;
       const section = document.createElement("section");
       section.className = "rich-result";
+      section.dataset.rich = item.subtype;
 
       if (
         item.subtype === "calculator" &&
@@ -2307,7 +2429,6 @@ import { menuPicker } from "../web/menu.js";
         item.calculator.answer != null &&
         item.calculator.answer !== ""
       ) {
-        if (document.querySelector("[data-local-calculator]")) continue;
         section.classList.add("rich-calculator");
         const expr = document.createElement("div");
         expr.className = "rich-calc-expr";
@@ -2383,236 +2504,12 @@ import { menuPicker } from "../web/menu.js";
         section.append(pickerContainer, info);
         frag.append(section);
       } else if (item.subtype === "weather" && item.weather) {
-        if (document.querySelector(".rich-weather")) continue;
         section.classList.add("rich-weather");
         section.setAttribute("aria-busy", "true");
-        import("/s/weather.js")
+        import("/s/widgets/weather.js")
           .then((m) => m.fillWeather(section, item.weather))
           .catch(() => section.remove())
           .finally(() => section.removeAttribute("aria-busy"));
-        frag.append(section);
-      } else if (item.subtype === "timer" && item.timer) {
-        section.classList.add("rich-timer");
-        const totalSeconds = item.timer.duration;
-        let remaining = totalSeconds;
-        let isRunning = item.timer.start_on_load;
-        let intervalId = null;
-
-        const display = document.createElement("div");
-        display.className = "rich-timer-display";
-
-        const progressRing = document.createElementNS(
-          "http://www.w3.org/2000/svg",
-          "svg",
-        );
-        progressRing.setAttribute("class", "progress-ring");
-        progressRing.setAttribute("viewBox", "0 0 32 32");
-        const bgCircle = document.createElementNS(
-          "http://www.w3.org/2000/svg",
-          "circle",
-        );
-        bgCircle.setAttribute("class", "progress-ring-bg");
-        bgCircle.setAttribute("cx", "16");
-        bgCircle.setAttribute("cy", "16");
-        bgCircle.setAttribute("r", "14");
-        const progressCircle = document.createElementNS(
-          "http://www.w3.org/2000/svg",
-          "circle",
-        );
-        progressCircle.setAttribute("class", "progress-ring-circle");
-        progressCircle.setAttribute("cx", "16");
-        progressCircle.setAttribute("cy", "16");
-        progressCircle.setAttribute("r", "14");
-        const circumference = 2 * Math.PI * 14;
-        progressCircle.style.strokeDasharray = `${circumference} ${circumference}`;
-        progressRing.append(bgCircle, progressCircle);
-
-        const controls = document.createElement("div");
-        controls.className = "rich-timer-controls";
-
-        const playPauseBtn = document.createElement("button");
-        playPauseBtn.className = "rich-timer-btn";
-        const resetBtn = document.createElement("button");
-        resetBtn.className = "rich-timer-btn secondary";
-        resetBtn.textContent = "reset";
-
-        let doNotify;
-
-        const notifBtn = document.createElement("button");
-        notifBtn.className = "rich-timer-btn";
-        notifBtn.classList.add("rich-timer-notify");
-        notifBtn.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="icon icon-tabler icons-tabler-outline icon-tabler-bell"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M10 5a2 2 0 1 1 4 0a7 7 0 0 1 4 6v3a4 4 0 0 0 2 3h-16a4 4 0 0 0 2 -3v-3a7 7 0 0 1 4 -6" /><path d="M9 17v1a3 3 0 0 0 6 0v-1" /></svg> <span>enable notifications</span>`;
-        let notificationsEnabled = false;
-        notifBtn.onclick = () => {
-          if (notificationsEnabled) return;
-          if (!("Notification" in window)) {
-            return;
-          }
-          playTick();
-
-          Notification.requestPermission().then((permission) => {
-            if (permission === "granted") {
-              notificationsEnabled = true;
-              notifBtn.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="icon icon-tabler icons-tabler-outline icon-tabler-bell-check"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M11.5 17h-7.5a4 4 0 0 0 2 -3v-3a7 7 0 0 1 4 -6a2 2 0 1 1 4 0a7 7 0 0 1 4 6v3c.016 .129 .037 .256 .065 .382" /><path d="M9 17v1a3 3 0 0 0 2.502 2.959" /><path d="M15 19l2 2l4 -4" /></svg> <span>notifications enabled!</span>`;
-              notifBtn.disabled = true;
-              doNotify = true;
-            }
-          });
-        };
-
-        const formatTime = (secs) => {
-          const h = Math.floor(secs / 3600);
-          const m = Math.floor((secs % 3600) / 60);
-          const s = Math.round(secs % 60);
-          if (h > 0)
-            return `${h}:${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
-          return `${m}:${s.toString().padStart(2, "0")}`;
-        };
-
-        const updateDisplay = () => {
-          display.textContent = formatTime(remaining);
-          document.title = `${formatTime(remaining)} - timer`;
-          const pct = (remaining / totalSeconds) * 0.98;
-          const offset = circumference * (1 - pct);
-          progressCircle.style.strokeDashoffset = offset;
-          if (remaining <= 0) {
-            progressCircle.classList.add("done");
-          } else {
-            progressCircle.classList.remove("done");
-          }
-        };
-
-        const ctx = new (window.AudioContext || window.webkitAudioContext)();
-
-        const playTick = ({
-          freq = 2000,
-          duration = 0.015,
-          volume = 0.12,
-        } = {}) => {
-          const now = ctx.currentTime;
-
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
-
-          osc.type = "sine";
-          osc.frequency.value = freq;
-
-          gain.gain.setValueAtTime(volume, now);
-          gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-
-          osc.connect(gain);
-          gain.connect(ctx.destination);
-
-          osc.start(now);
-          osc.stop(now + duration);
-        };
-
-        const bell = ({ freq = 880, duration = 2, volume = 0.2 } = {}) => {
-          const now = ctx.currentTime;
-
-          const master = ctx.createGain();
-          master.gain.value = 1;
-
-          const env = ctx.createGain();
-          env.gain.setValueAtTime(0, now);
-          env.gain.linearRampToValueAtTime(volume * 0.25, now + 0.03);
-          env.gain.linearRampToValueAtTime(volume * 0.6, now + 0.12);
-          env.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-
-          const filter = ctx.createBiquadFilter();
-          filter.type = "lowpass";
-          filter.frequency.setValueAtTime(4000, now);
-          filter.frequency.exponentialRampToValueAtTime(1200, now + 0.15);
-
-          env.connect(filter);
-          filter.connect(master);
-          master.connect(ctx.destination);
-
-          const partials = [
-            [1, 1],
-            [2.7, 0.4],
-            [5.4, 0.2],
-            [8.9, 0.1],
-          ];
-
-          for (const [ratio, level] of partials) {
-            const osc = ctx.createOscillator();
-            const g = ctx.createGain();
-
-            osc.type = "sine";
-            osc.frequency.value = freq * ratio;
-            g.gain.value = level;
-
-            osc.connect(g);
-            g.connect(env);
-
-            osc.start(now);
-            osc.stop(now + duration);
-          }
-        };
-
-        const tick = () => {
-          if (Math.round(remaining) > 0) {
-            remaining -= 0.1;
-            updateDisplay();
-          } else {
-            clearInterval(intervalId);
-            isRunning = false;
-            playPauseBtn.textContent = "start";
-            section.classList.add("timer-done");
-            bell();
-
-            progressCircle.style.strokeDashoffset = circumference * (1 - 1);
-
-            if (doNotify) {
-              new Notification("🔔 timer finished!", {
-                body: `your ${formatTime(totalSeconds)} timer has completed.`,
-                icon: "",
-              });
-            }
-          }
-        };
-
-        const start = () => {
-          if (Math.round(remaining) <= 0) return;
-          isRunning = true;
-          playPauseBtn.textContent = "pause";
-          intervalId = setInterval(tick, 100);
-          playTick();
-        };
-
-        const pause = () => {
-          isRunning = false;
-          section.dataset.state = "paused";
-          playPauseBtn.textContent = "resume";
-          clearInterval(intervalId);
-          playTick();
-        };
-
-        const reset = () => {
-          clearInterval(intervalId);
-          isRunning = false;
-          remaining = totalSeconds;
-          section.classList.remove("timer-done");
-          playPauseBtn.textContent = "start";
-
-          updateDisplay();
-          playTick();
-        };
-
-        playPauseBtn.textContent = isRunning ? "pause" : "start";
-        playPauseBtn.onclick = () => (isRunning ? pause() : start());
-        resetBtn.onclick = reset;
-
-        controls.append(playPauseBtn, resetBtn, notifBtn);
-        updateDisplay();
-
-        if (isRunning) start();
-
-        const timerContent = document.createElement("div");
-        timerContent.className = "rich-timer-content";
-        timerContent.append(progressRing, display);
-        section.append(timerContent, controls);
         frag.append(section);
       } else if (item.subtype === "unitConversion" && item.unitConversion) {
         section.classList.add("rich-conversion");
@@ -2785,7 +2682,7 @@ import { menuPicker } from "../web/menu.js";
             if (!window.Chart) {
               await new Promise((resolve, reject) => {
                 const script = document.createElement("script");
-                script.src = "/s/chart.js";
+                script.src = "/s/vendor/chart.js";
                 script.onload = resolve;
                 script.onerror = reject;
                 document.head.append(script);
@@ -2897,95 +2794,6 @@ import { menuPicker } from "../web/menu.js";
           label,
           readable,
         );
-        frag.append(section);
-      } else if (item.subtype === "stopwatch" || item.stopwatch) {
-        section.classList.add("rich-stopwatch");
-        let elapsed = 0;
-        let isRunning = false;
-        let intervalId = null;
-        let lapTimes = [];
-
-        const display = document.createElement("div");
-        display.className = "rich-stopwatch-display";
-
-        const controls = document.createElement("div");
-        controls.className = "rich-stopwatch-controls";
-
-        const playPauseBtn = document.createElement("button");
-        playPauseBtn.className = "rich-timer-btn";
-        playPauseBtn.textContent = "start";
-
-        const lapResetBtn = document.createElement("button");
-        lapResetBtn.className = "rich-timer-btn secondary";
-        lapResetBtn.textContent = "reset";
-        section.dataset.state = "idle";
-
-        const lapsContainer = document.createElement("div");
-        lapsContainer.className = "rich-stopwatch-laps";
-
-        const formatTime = (ms) => {
-          const totalSecs = Math.floor(ms / 1000);
-          const mins = Math.floor(totalSecs / 60);
-          const secs = totalSecs % 60;
-          const centis = Math.floor((ms % 1000) / 10);
-          return `${mins}:${secs.toString().padStart(2, "0")}.${centis.toString().padStart(2, "0")}`;
-        };
-
-        const updateDisplay = () => {
-          display.textContent = formatTime(elapsed);
-        };
-
-        const tick = () => {
-          elapsed += 10;
-          updateDisplay();
-        };
-
-        const start = () => {
-          isRunning = true;
-          section.dataset.state = "running";
-          playPauseBtn.textContent = "pause";
-          lapResetBtn.textContent = "lap";
-          intervalId = setInterval(tick, 10);
-        };
-
-        const pause = () => {
-          isRunning = false;
-          section.dataset.state = "paused";
-          playPauseBtn.textContent = "resume";
-          lapResetBtn.textContent = "reset";
-          clearInterval(intervalId);
-        };
-
-        const reset = () => {
-          clearInterval(intervalId);
-          isRunning = false;
-          elapsed = 0;
-          lapTimes = [];
-          section.dataset.state = "idle";
-          playPauseBtn.textContent = "start";
-          lapResetBtn.textContent = "reset";
-          lapsContainer.innerHTML = "";
-          updateDisplay();
-        };
-
-        const lap = () => {
-          const split = elapsed - (lapTimes.at(-1) ?? 0);
-          lapTimes.push(elapsed);
-          const lapEl = document.createElement("div");
-          lapEl.className = "rich-stopwatch-lap";
-          lapEl.innerHTML = `<b>lap ${lapTimes.length}</b><span class="rich-stopwatch-split">+${formatTime(split)}</span><span>${formatTime(elapsed)}</span>`;
-          lapsContainer.prepend(lapEl);
-        };
-
-        playPauseBtn.onclick = () => (isRunning ? pause() : start());
-        lapResetBtn.onclick = () => {
-          if (isRunning) lap();
-          else reset();
-        };
-
-        controls.append(playPauseBtn, lapResetBtn);
-        updateDisplay();
-        section.append(display, controls, lapsContainer);
         frag.append(section);
       } else if (item.subtype === "news" && item.news?.articles?.length) {
         section.classList.add("rich-news");
@@ -3244,10 +3052,11 @@ import { menuPicker } from "../web/menu.js";
   const showGeniusInstantAnswer = () => {
     const firstResult = data.results?.web?.results?.[0];
     if (!firstResult?.url) return;
+    const lyricsUrl = targetUrl(firstResult);
 
     let host, path;
     try {
-      const u = new URL(firstResult.url);
+      const u = new URL(lyricsUrl);
       host = u.hostname.replace(/^www\./, "");
       path = u.pathname.replace(/\/$/, "");
     } catch {
@@ -3285,7 +3094,7 @@ import { menuPicker } from "../web/menu.js";
         .finished.finally(() => placeholder.remove());
     };
 
-    fetch(`/g?u=${encodeURIComponent(firstResult.url)}`)
+    fetch(`/g?u=${encodeURIComponent(lyricsUrl)}`)
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then((d) => {
         if (!d?.lyrics) return dismiss();
@@ -3412,7 +3221,10 @@ import { menuPicker } from "../web/menu.js";
       return coin(at(parts.indexOf("price") + 1), "Binance");
     if (host === "coinbase.com" && at(0) === "price")
       return coin(at(1), "Coinbase");
-    if (host === "coinmarketcap.com" && at(0) === "currencies")
+    if (
+      host === "coinmarketcap.com" &&
+      ["currencies", "cryptocurrency"].includes(at(0))
+    )
       return coin(at(1), "CoinMarketCap");
     if (host === "coingecko.com" && parts.includes("coins"))
       return coin(at(parts.indexOf("coins") + 1), "CoinGecko");
@@ -3423,7 +3235,7 @@ import { menuPicker } from "../web/menu.js";
     const web = data.results?.web?.results || [];
     let hit = null;
     for (const r of web.slice(0, 3)) {
-      const t = r?.url && quoteTarget(r.url);
+      const t = r?.url && quoteTarget(targetUrl(r));
       if (t) {
         hit = { ...t, url: r.url };
         break;
@@ -3431,14 +3243,15 @@ import { menuPicker } from "../web/menu.js";
     }
     const tag = currentQuery?.trim().match(/^\$([A-Za-z][A-Za-z.]{0,6})$/)?.[1];
     if (!hit && tag) hit = { s: tag.toUpperCase() };
-    if (!hit) return;
+    if (!hit || tool.firstChild) return;
 
     const section = document.createElement("section");
     section.className = "rich-result rich-quote qt-loading";
     section.setAttribute("aria-busy", "true");
     section.setAttribute("aria-label", "loading price");
     section.innerHTML = `<div class="qt-head"><span class="sk qt-sk-logo"></span><div class="qt-id"><span class="sk sk-title"></span><span class="sk sk-eyebrow"></span></div></div><span class="sk qt-sk-price"></span><span class="sk qt-sk-chart"></span>`;
-    document.getElementById("results-all").prepend(section);
+    tool.replaceChildren(section);
+    self.__msTool?.();
 
     const dismiss = () => {
       if (reducedMotion) return section.remove();
@@ -3465,7 +3278,7 @@ import { menuPicker } from "../web/menu.js";
       : `n=${encodeURIComponent(hit.n)}`;
     Promise.all([
       fetch(`/q?${qs}&r=1d`).then((r) => (r.ok ? r.json() : Promise.reject())),
-      import("/s/quote.js"),
+      import("/s/widgets/quote.js"),
     ])
       .then(([q, m]) => {
         if (!q?.points?.length) return dismiss();
@@ -3788,20 +3601,68 @@ import { menuPicker } from "../web/menu.js";
     // the entity box lives outside the sidebar, so a re-render (the finished
     // list can bring a different infobox) must clear the old one itself
     for (const old of document.querySelectorAll(".entity-wrap")) old.remove();
-    const infobox = renderInfobox(results.infobox);
+    let infobox = renderInfobox(results.infobox);
     if (infobox?.classList.contains("entity")) {
       const wrap = document.createElement("section");
       wrap.className = "entity-wrap";
       wrap.append(infobox);
       document.querySelector(".body").before(wrap);
-    } else if (infobox) frag.append(infobox);
+    } else if (infobox) {
+      frag.append(infobox);
+      const side = document.getElementById("sidebar");
+      side.classList.add("sidebar-wait");
+      const held = performance.now();
+      Promise.race([
+        infobox.imagesReady,
+        new Promise((r) => setTimeout(r, 800)),
+      ]).finally(() => {
+        if (performance.now() - held < 100) {
+          side.style.transition = "none";
+          side.classList.remove("sidebar-wait");
+          requestAnimationFrame(() => side.style.removeProperty("transition"));
+        } else side.classList.remove("sidebar-wait");
+      });
+    }
+    const lead = results.infobox?.results?.[0];
+    if (lead?.pending)
+      self.__msFill = (patch) => {
+        Object.assign(lead, patch, { pending: false, filled: true });
+        if (!infobox?.classList.contains("entity")) return;
+        const fresh = renderInfobox(results.infobox);
+        if (!fresh || !infobox?.isConnected) return;
+        if (
+          fresh.classList.contains("entity") ===
+          infobox.classList.contains("entity")
+        )
+          infobox.replaceWith(fresh);
+        else {
+          (infobox.closest(".entity-wrap") || infobox).remove();
+          document.getElementById("sidebar").prepend(fresh);
+        }
+        infobox = fresh;
+      };
+
+    self.__msTool = () => {
+      for (const el of document.querySelectorAll(
+        "[data-rich]:not([data-rich='news'], [data-widget])",
+      ))
+        el.remove();
+      if (!infobox?.classList.contains("entity")) return;
+      const fresh = renderInfobox(results.infobox);
+      infobox.closest(".entity-wrap")?.remove();
+      document.getElementById("sidebar").prepend(fresh);
+      infobox = fresh;
+    };
 
     if (results.videos?.results?.length) {
       const list = document.createElement("div");
       list.className = "sidebar-videos-list";
-      results.videos.results.slice(0, 4).forEach((v) => {
-        list.append(renderVideoResult(v, true));
-      });
+      list.append(
+        ...results.videos.results
+          .map((v) => renderVideoResult(v, true))
+          .filter(Boolean)
+          .slice(0, 4),
+      );
 
       const section = document.createElement("section");
       section.className = "sidebar-videos";
@@ -3888,9 +3749,6 @@ import { menuPicker } from "../web/menu.js";
     location.assign(u);
   };
 
-  const regionNames = new Intl.DisplayNames(["en"], { type: "region" });
-  const globe = `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0"/><path d="M3.6 9h16.8"/><path d="M3.6 15h16.8"/><path d="M11.5 3a17 17 0 0 0 0 18"/><path d="M12.5 3a17 17 0 0 1 0 18"/></svg>`;
-
   const { buildPicker, addSub } = menuPicker(optionsPopup, reducedMotion);
 
   const timeEl = document.querySelector("#time-filter");
@@ -3934,25 +3792,7 @@ import { menuPicker } from "../web/menu.js";
   timeEl.append(timeMenu);
   if (search.get("tf")) keepParam("tf", search.get("tf"));
 
-  const regionValue = search.get("rg") || "";
-  addSub("region", document.querySelector("#region-row"), {
-    value: regionValue,
-    searchable: true,
-    lead: true,
-    options: [
-      { value: "", text: "any region", icon: globe },
-      ..."ar au at be br ca cl cn dk fi fr de hk in id it jp kr my mx nl nz no ph pl pt ru sa za es se ch tw tr gb us"
-        .split(" ")
-        .map((c) => ({
-          value: c,
-          text: regionNames.of(c.toUpperCase()),
-          flag: c,
-        }))
-        .sort((a, b) => a.text.localeCompare(b.text)),
-    ],
-    onPick: (v) => navigateWith({ rg: v }),
-  });
-  if (regionValue) keepParam("rg", regionValue);
+  regionPicker(addSub, document.querySelector("#region-row"));
 
   const lensValue = search.get("cl")
     ? `cl:${search.get("cl")}`
@@ -4043,7 +3883,7 @@ import { menuPicker } from "../web/menu.js";
     addSub("engine", engineRow, {
       value:
         document.cookie.match(
-          /(?:^|;\s*)engine=(all|brave|kagi|exa|duckduckgo|startpage|browserbase)\b/,
+          /(?:^|;\s*)engine=(all|brave|kagi|exa|bing|duckduckgo|startpage|browserbase)\b/,
         )?.[1] ||
         data.fallback_from ||
         data.engine ||
@@ -4104,7 +3944,7 @@ import { menuPicker } from "../web/menu.js";
     if (
       isEmpty &&
       currentQuery &&
-      !/^(?:img:[0-9a-f]{24}|https?:\/\/\S+\.(?:jpe?g|png|webp|gif|avif|bmp)(?:[?#]\S*)?)$/i.test(
+      !/^(?:img:(?:[0-9a-f]{24}|https?:\/\/\S+)|https?:\/\/\S+\.(?:jpe?g|png|webp|gif|avif|bmp)(?:[?#]\S*)?)$/i.test(
         currentQuery,
       )
     ) {
@@ -4241,7 +4081,10 @@ import { menuPicker } from "../web/menu.js";
         if (!newData.results?.web?.results?.length) {
           const endEl = document.createElement("div");
           endEl.className = "end-of-results";
-          endEl.textContent = "no more results";
+          endEl.textContent =
+            newData.error || newData.search_error
+              ? "couldn't load more results"
+              : "no more results";
           document.getElementById("results-all").append(endEl);
         }
         return;
@@ -4256,6 +4099,8 @@ import { menuPicker } from "../web/menu.js";
 
       hasMoreResults =
         newData.more_results_available !== false && webResults.length > 0;
+      observer.unobserve(sentinel);
+      if (hasMoreResults) observer.observe(sentinel);
     } catch (err) {
       console.error("Failed to load more results:", err);
     } finally {
@@ -4377,4 +4222,6 @@ import { menuPicker } from "../web/menu.js";
       event.preventDefault();
     }
   });
-})();
+};
+if (self.__ms) msRun();
+else self.__msRun = msRun;
