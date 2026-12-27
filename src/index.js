@@ -1824,7 +1824,10 @@ export default new Elysia({ adapter: CloudflareAdapter })
         vary: "cookie",
         link: `</s/fonts/inter-var-v4.woff2>; rel="preload"; as="font"; crossorigin`,
         "x-content-type-options": "nosniff",
-        ...(new URL(request.url).hostname === "localhost"
+        // wrangler dev compresses without flushing, which holds the page back
+        // until the results are in; set this where it serves a public host
+        ...(new URL(request.url).hostname === "localhost" ||
+        env.UNCOMPRESSED_HTML === "true"
           ? { "content-encoding": "identity" }
           : {}),
       },
