@@ -1,0 +1,78 @@
+# For running on Cloudflare itself, free plan included: searches run in a
+# Durable Object (see src/cloud.js). wrangler.toml is for `wrangler dev`.
+#
+#   wrangler d1 create metasearch          (put its id below)
+#   wrangler d1 migrations apply KAGI_DB --remote -c wrangler.cloud.toml
+#   wrangler deploy -c wrangler.cloud.toml
+#   wrangler secret put JWT_SECRET -c wrangler.cloud.toml
+name = "metasearch"
+main = "src/cloud.js"
+compatibility_date = "2025-06-01"
+
+[build]
+command = "bun scripts/build.js"
+watch_dir = ["src", "public/web", "public/images", "public/news", "public/maps", "public/search.css", "public/assets/widgets.js", "public/assets/omnibox.js", "public/assets/lead.js", "public/assets/widgets/convert.js", "public/assets/widgets/currency.js", "public/assets/widgets/langs.js"]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+html_handling = "none"
+not_found_handling = "none"
+
+# set secrets via: wrangler secret put JWT_SECRET
+
+[vars]
+# cloudflare's addresses get results from startpage, so it skips the relay
+STARTPAGE_DIRECT = "true"
+
+[version_metadata]
+binding = "VERSION"
+
+[[durable_objects.bindings]]
+name = "SEARCH"
+class_name = "Search"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Search"]
+
+[[d1_databases]]
+binding = "KAGI_DB"
+database_name = "metasearch"
+database_id = "8877523a-45b3-4c1e-8307-a6230d357fb7"
+
+[[ratelimits]]
+name = "POW_LIMIT"
+namespace_id = "1101"
+simple = { limit = 20, period = 60 }
+
+[[ratelimits]]
+name = "API_LIMIT"
+namespace_id = "1102"
+simple = { limit = 60, period = 60 }
+
+[[ratelimits]]
+name = "SEARCH_LIMIT"
+namespace_id = "1106"
+simple = { limit = 20, period = 60 }
+
+# searches started while typing, before enter
+[[ratelimits]]
+name = "LEAD_LIMIT"
+namespace_id = "1107"
+simple = { limit = 10, period = 60 }
+
+[[ratelimits]]
+name = "RIMG_LIMIT"
+namespace_id = "1103"
+simple = { limit = 30, period = 60 }
+
+[[ratelimits]]
+name = "THUMB_LIMIT"
+namespace_id = "1104"
+simple = { limit = 300, period = 60 }
+
+[[ratelimits]]
+name = "META_LIMIT"
+namespace_id = "1105"
+simple = { limit = 60, period = 60 }

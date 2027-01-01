@@ -60,11 +60,24 @@ export const parseDdg = (html) => {
   };
 };
 
+// A 202 is duckduckgo's captcha page. Asking again at once only prolongs it, so
+// leave it alone for a while, twice as long each time it happens again, and let
+// the other engines answer.
+const COOLDOWN_MS = 90 * 1000;
+const COOLDOWN_MAX_MS = 30 * 60 * 1000;
+let cooldown = COOLDOWN_MS;
+let blockedUntil = 0;
+
 export default async function searchDdg(
   query,
   page = 0,
   { safe, time, region } = {},
 ) {
+  if (Date.now() < blockedUntil)
+    throw Object.assign(new Error("duckduckgo is cooling down"), {
+      status: 202,
+      blocked: true,
+    });
   const params = new URLSearchParams({ q: query });
   params.set("kl", ddgRegion(region));
   if (SAFE[safe]) params.set("kp", SAFE[safe]);
@@ -100,9 +113,21 @@ export default async function searchDdg(
       signal: AbortSignal.timeout(3500),
     }).catch(() => null);
     status = res?.status || status;
-    if (res?.status !== 200) continue;
+    if (res?.status !== 200) {
+      // an unread body holds one of the few connections a Worker may have open
+      await res?.body?.cancel();
+      if (status === 202) {
+        blockedUntil = Date.now() + cooldown;
+        cooldown = Math.min(cooldown * 2, COOLDOWN_MAX_MS);
+        break;
+      }
+      continue;
+    }
     const { results, more } = parseDdg(await res.text());
-    if (results.length) return assemble(query, results, more, extras);
+    if (results.length) {
+      cooldown = COOLDOWN_MS;
+      return assemble(query, results, more, extras);
+    }
   }
   throw Object.assign(new Error(`duckduckgo refused (${status})`), {
     status,

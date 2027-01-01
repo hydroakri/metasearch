@@ -78,7 +78,11 @@ const ddgEnabled = () => Boolean(env.DDG_RELAY_URL && env.DDG_RELAY_SECRET);
 
 const ddgRelay = () =>
   ddgEnabled()
-    ? { url: env.DDG_RELAY_URL, secret: env.DDG_RELAY_SECRET }
+    ? {
+        url: env.DDG_RELAY_URL,
+        secret: env.DDG_RELAY_SECRET,
+        startpage: env.STARTPAGE_DIRECT !== "true",
+      }
     : undefined;
 
 const realEngines = () => [
@@ -107,9 +111,10 @@ const enginesOn = () => [
 
 const engineOrder = (primary) =>
   primary === "all" || !enginesOn().includes(primary)
-    ? // duckduckgo's results are largely bing's; merging both would count one
-      // index twice
-      ["all", ...realEngines().filter((e) => e !== "bing")]
+    ? // duckduckgo's results are largely bing's. Through the relay it answers
+      // reliably and bing is not asked; asked directly it is often blocked, so
+      // bing runs too and stands in for it (see withoutStandIn)
+      ["all", ...realEngines().filter((e) => e !== "bing" || !ddgEnabled())]
     : [...new Set([primary, ...realEngines()])];
 
 const braveClearance = () => (env.KAGI_DB ? { db: env.KAGI_DB } : undefined);

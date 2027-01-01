@@ -127,6 +127,13 @@ const rankFirstPage = (data) => {
   }
 };
 
+// Bing stands in for duckduckgo, whose results are largely bing's: when both
+// answered, merging both would count one index twice, so only duckduckgo stays.
+export const withoutStandIn = (runs) =>
+  runs.some((r) => r.eng === "duckduckgo")
+    ? runs.filter((r) => r.eng !== "bing")
+    : runs;
+
 // Brave carries the non-web blocks (infobox, news, faq, ...) and the layout
 // list, so it is the base when present; the merged web list replaces its own.
 const combineRuns = (runs) => {
@@ -242,7 +249,12 @@ export async function runSearch({
         ? await searchDdgRelay(q, page, ddgRelay)
         : await searchDdg(q, page, filters);
     else if (eng === "startpage")
-      attempt = await searchStartpage(q, page, filters, ddgRelay);
+      attempt = await searchStartpage(
+        q,
+        page,
+        filters,
+        ddgRelay?.startpage === false ? null : ddgRelay,
+      );
     else if (eng === "browserbase") attempt = await searchBrowserbase(q, page);
     else
       attempt = await searchMixed(q, page, {
@@ -289,9 +301,11 @@ export async function runSearch({
       onPartial ? AGGREGATE_PATIENT_MS : AGGREGATE_GRACE_MS,
       (soFar, all) => {
         if (!onPartial || page !== 0 || tab !== "web") return;
-        const early = soFar
-          .filter((o) => o.result && hasAnything(o.result, tab))
-          .map(({ eng, result }) => ({ eng, data: result }));
+        const early = withoutStandIn(
+          soFar
+            .filter((o) => o.result && hasAnything(o.result, tab))
+            .map(({ eng, result }) => ({ eng, data: result })),
+        );
         if (!early.length) return;
         // what the first engines have: merged and ranked like the final list,
         // minus the slow extras (instant answer, wiki lookups)
@@ -312,7 +326,7 @@ export async function runSearch({
         });
       },
     );
-    const runs = [];
+    let runs = [];
     for (const { eng, result, error } of settled) {
       if (result && hasAnything(result, tab)) runs.push({ eng, data: result });
       else
@@ -321,6 +335,7 @@ export async function runSearch({
           error: error || new Error("returned no results"),
         });
     }
+    runs = withoutStandIn(runs);
     if (!runs.length && order.includes("browserbase")) {
       try {
         const result = await withTimeout(

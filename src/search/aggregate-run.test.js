@@ -39,7 +39,7 @@ globalThis.fetch = async () => ({
     }),
 });
 
-const { runSearch } = await import("./run.js");
+const { runSearch, withoutStandIn } = await import("./run.js");
 
 test("all queries every engine and merges their results", async () => {
   const out = await runSearch({
@@ -216,4 +216,12 @@ test("a caller that takes early results waits longer for the slow engines", asyn
   startpageDelayMs = 0;
   // past the 2.5s a plain caller gives it, inside the longer wait
   expect(out.engines_used).toEqual(["brave", "startpage"]);
+});
+
+test("bing only counts when duckduckgo gave nothing", () => {
+  const runs = (...names) => names.map((eng) => ({ eng }));
+  expect(withoutStandIn(runs("brave", "bing", "duckduckgo"))).toEqual(
+    runs("brave", "duckduckgo"),
+  );
+  expect(withoutStandIn(runs("brave", "bing"))).toEqual(runs("brave", "bing"));
 });

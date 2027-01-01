@@ -257,7 +257,14 @@ async function searchOnce(query, page, filters, relay) {
   }
 
   const items = parseStartpageHtml(html);
-  if (!items.length) throw new Error("startpage returned no results");
+  if (!items.length) {
+    const title = text(
+      html.match(/<title[^>]*>([\s\S]*?)<\/title>/)?.[1] ?? "",
+    );
+    throw new Error(
+      `startpage returned no results (${title.slice(0, 60) || "no title"}, ${html.length} bytes)`,
+    );
+  }
   // the keep-warm refresh goes out directly, which only helps direct searches
   if (!relay) keepWarm();
   return shape(items, items.length >= 8);
