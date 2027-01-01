@@ -63,9 +63,11 @@ test("parseCfg keeps valid settings and drops the rest", () => {
     accent: "",
     engine: "",
     safe: "",
+    newTab: true,
     highlight: true,
     bold: true,
   });
+  expect(parseCfg(enc({ n: 0 })).newTab).toBe(false);
   expect(parseCfg("not base64!")).toBeNull();
   expect(parseCfg(enc([1]))).toBeNull();
 });

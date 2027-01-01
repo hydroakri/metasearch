@@ -27,6 +27,22 @@ const msRun = () => {
       }
   }).observe(document.documentElement, { childList: true, subtree: true });
   if (!self.__ms) return;
+
+  document.addEventListener(
+    "click",
+    (e) => {
+      const a = e.target.closest?.("a.news-result-link");
+      if (!a || !/^https?:$/.test(a.protocol)) return;
+      let off = false;
+      try {
+        off = localStorage.getItem("ms-newtab") === "0";
+      } catch {}
+      a.target = off ? "" : "_blank";
+      a.rel = "noopener";
+    },
+    true,
+  );
+
   const optionsBtn = document.querySelector("#options-btn");
   const optionsPopup = document.querySelector("#options-popup");
   const setOptionsOpen = (open) => {

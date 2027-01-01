@@ -41,7 +41,7 @@ export const prefs = {
     return cookie.get("links_only") === "1";
   },
   get newTab() {
-    return store.get("ms-newtab") === "1";
+    return store.get("ms-newtab") !== "0";
   },
   get highlight() {
     return store.get("ms-highlight") !== "0";
@@ -131,7 +131,7 @@ const settingsLink = () => {
     ...(cookie.get("engine") ? { e: cookie.get("engine") } : {}),
     ...(prefs.safe !== "moderate" ? { s: prefs.safe } : {}),
     ...(prefs.linksOnly ? { l: 1 } : {}),
-    ...(prefs.newTab ? { n: 1 } : {}),
+    ...(prefs.newTab ? {} : { n: 0 }),
     ...(prefs.highlight ? {} : { h: 0 }),
     ...(prefs.bold ? {} : { b: 0 }),
     ...(prefs.thumbs ? {} : { th: 0 }),
@@ -267,7 +267,7 @@ const resultsSection = () =>
       },
     ),
     toggle("open results in a new tab", "", prefs.newTab, (on) => {
-      store.set("ms-newtab", on ? "1" : "");
+      store.set("ms-newtab", on ? "" : "0");
       changed();
     }),
     toggle(

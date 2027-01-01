@@ -85,7 +85,7 @@ const msRun = () => {
     "click",
     (e) => {
       const a = e.target.closest?.("#results-all a[href], #sidebar a[href]");
-      if (!a || pref("ms-newtab") !== "1") return;
+      if (!a || pref("ms-newtab") === "0") return;
       const url = new URL(a.href);
       if (
         !/^https?:$/.test(url.protocol) ||
