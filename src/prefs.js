@@ -1,4 +1,4 @@
-export const MASCOTS = ["teto", "spongebob", "gumi", "miku", "ralsei"];
+export const MASCOTS = ["teto", "spongebob", "gumi", "miku", "ralsei", "fumo"];
 export const SAFE = ["off", "moderate", "strict"];
 export const TIMES = ["pd", "pw", "pm", "py"];
 export const WALLPAPER_EFFECTS = ["none", "ascii", "halftone", "scanlines"];

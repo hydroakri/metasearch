@@ -183,6 +183,9 @@
 :root[data-mascot="ralsei"] {
   --blue: #3ecf8e;
 }
+:root[data-mascot="fumo"] {
+  --blue: #a78bda;
+}
 
 html {
   text-rendering: optimizeLegibility;

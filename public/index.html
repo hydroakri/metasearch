@@ -125,6 +125,9 @@
       :root[data-mascot="ralsei"] {
         --blue: #3ecf8e;
       }
+      :root[data-mascot="fumo"] {
+        --blue: #a78bda;
+      }
 
       html {
         text-rendering: optimizeLegibility;
@@ -576,7 +579,10 @@
             ctx.globalAlpha = alpha;
             ctx.translate(p.x, p.y);
             ctx.rotate(p.rotation);
-            ctx.drawImage(img, -p.size / 2, -p.size / 2, p.size, p.size);
+            const k = p.size / Math.max(img.naturalWidth, img.naturalHeight, 1);
+            const w = img.naturalWidth * k;
+            const h = img.naturalHeight * k;
+            ctx.drawImage(img, -w / 2, -h / 2, w, h);
             ctx.restore();
           }
 

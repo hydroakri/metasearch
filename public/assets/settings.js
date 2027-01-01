@@ -1,4 +1,4 @@
-const MASCOTS = ["teto", "spongebob", "gumi", "miku", "ralsei"];
+const MASCOTS = ["teto", "spongebob", "gumi", "miku", "ralsei", "fumo"];
 const ACCENTS = [
   ["blue", "#89b4fa"],
   ["lavender", "#b4befe"],
