@@ -8,14 +8,14 @@ import { coloCity } from "./colos.js";
 import { decodeEntities } from "./entities.js";
 import { decode } from "./galileo.js";
 import { handleMessage } from "./mcp.js";
-import { cfgScript, cookieSafe, parseCfg, parseLens, TIMES } from "./prefs.js";
 import { opensearchXml, siteOrigin } from "./opensearch.js";
+import { cfgScript, cookieSafe, parseCfg, parseLens, TIMES } from "./prefs.js";
 import { LENSES, resolveSearchPage } from "./query.js";
-import braveFetch from "./search/braveFetch.js";
+import { redditCard } from "./redditCard.js";
 import { getChallenge, redeem } from "./search/bravePow.js";
-import { createJobs } from "./search/jobs.js";
 import { IMG_LAYOUTS, IMG_SIZES } from "./search/images.js";
 import { imageMeta } from "./search/imgmeta.js";
+import { createJobs } from "./search/jobs.js";
 import * as maps from "./search/maps.js";
 import {
   fetchImage,
@@ -25,12 +25,14 @@ import {
   sniffImage,
 } from "./search/rimg.js";
 import { runSearch as runRawSearch } from "./search/run.js";
+import { openSearch, suggest } from "./search/suggest.js";
 import {
   absolutize,
   resolveToken,
   signCloaked,
   verifyLink,
 } from "./search/uncloak.js";
+import { stockDetails, stockUrl } from "./stock.js";
 import * as templates from "./templates.js";
 import {
   enrichTranslation,
@@ -149,10 +151,18 @@ const jobs = createJobs({ ttlMs: 330_000 });
 // per location anyway.
 const searchLimited = (request) => limited(env.SEARCH_LIMIT, request);
 
+// The search box asks for a page while the visitor is still typing (see
+// public/assets/lead.js): chromium prefetches it, the others send x-lead. Each
+// of those is a full search, so they have a limit of their own. Counted with
+// the real ones, a few typed words would use up the visitor's searches.
+const isLead = (request) =>
+  request.headers.has("x-lead") ||
+  /\bprefetch\b/.test(request.headers.get("sec-purpose") || "");
+
 const IMAGE_QUERY_RE =
   /^(?:img:(?:[0-9a-f]{24}|https?:\/\/\S+)|https?:\/\/\S+\.(?:jpe?g|png|webp|gif|avif|bmp)(?:[?#]\S*)?)$/i;
 
-const webSearch = (payload, cookie, engines, { onPartial, split }) =>
+const webSearch = (payload, cookie, engines, { onPartial, split, early }) =>
   runSearch({
     query: payload.s,
     type: "web",
@@ -175,6 +185,7 @@ const webSearch = (payload, cookie, engines, { onPartial, split }) =>
         await signCloaked(early, env.JWT_SECRET);
         onPartial(early);
       }),
+    ...(early ? { patience: 250, defer: waitUntil } : {}),
   });
 
 const readPlaceToken = (body, headers) => {
@@ -302,7 +313,7 @@ const addBrandIcons = (results) => {
   }
 };
 
-const searchPayload = async (payload, cookie, split = false) => {
+const searchPayload = async (payload, cookie, split = false, early = false) => {
   let results;
   let upgrade;
 
@@ -358,7 +369,8 @@ const searchPayload = async (payload, cookie, split = false) => {
       if (data.__error) throw new Error(data.__error);
       results = data;
       if (kind === "partial") upgrade = id;
-    } else results = await webSearch(payload, cookie, engines, { split });
+    } else
+      results = await webSearch(payload, cookie, engines, { split, early });
   }
 
   addBrandIcons(results);
@@ -824,57 +836,23 @@ export default new Elysia({ adapter: CloudflareAdapter })
       return { suggestions: [] };
     }
     const q = (query?.q || "").toString().replaceAll("\n", " ").trim();
-
-    set.headers["content-type"] = "application/json";
+    const shape = (list) =>
+      query?.format === "opensearch"
+        ? openSearch(q, list)
+        : { suggestions: list };
+    set.headers["content-type"] =
+      query?.format === "opensearch"
+        ? "application/x-suggestions+json"
+        : "application/json";
 
     if (!q || q.length > 100) {
       set.headers["cache-control"] = CACHE.short;
-      return { suggestions: [] };
+      return shape([]);
     }
 
-    let data;
-    try {
-      const resp = await braveFetch(
-        `https://search.brave.com/api/suggest?q=${encodeURIComponent(q)}&rich=true`,
-        {
-          headers: {
-            accept: "*/*",
-            referer: "https://search.brave.com/",
-            "sec-fetch-dest": "empty",
-            "sec-fetch-mode": "cors",
-            "sec-fetch-site": "same-origin",
-          },
-        },
-      );
-      if (!resp.ok) throw new Error(`upstream ${resp.status}`);
-      data = await resp.json();
-    } catch {
-      set.headers["cache-control"] = "no-store";
-      return { suggestions: [] };
-    }
-
-    const list = Array.isArray(data?.[1]) ? data[1] : [];
-    const suggestions = [];
-    for (const item of list) {
-      if (typeof item === "string") {
-        suggestions.push({ query: item });
-      } else if (item && typeof item.q === "string") {
-        const out = { query: item.q };
-        if (item.is_entity) {
-          out.entity = true;
-          if (item.name) out.name = String(item.name);
-          if (item.desc) out.desc = String(item.desc);
-          if (item.category) out.category = String(item.category);
-          if (typeof item.img === "string" && item.img.startsWith("https://"))
-            out.img = item.img;
-        }
-        suggestions.push(out);
-      }
-      if (suggestions.length >= 10) break;
-    }
-
-    set.headers["cache-control"] = CACHE.tts;
-    return { suggestions };
+    const list = await suggest(q);
+    set.headers["cache-control"] = list.length ? CACHE.tts : "no-store";
+    return shape(list);
   })
   .get(
     "/translate",
@@ -1248,6 +1226,26 @@ export default new Elysia({ adapter: CloudflareAdapter })
         "x-content-type-options": "nosniff",
         "content-security-policy":
           "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      },
+    });
+  })
+  .get("/pfp/:sub/:id", async ({ params, set, request }) => {
+    if (await limited(env.THUMB_LIMIT, request)) {
+      set.status = 429;
+      return { error: "slow down" };
+    }
+    const card = await redditCard(params.sub, params.id);
+    if (!card) {
+      set.status = 404;
+      set.headers["cache-control"] = "public, max-age=3600";
+      return { error: "no picture" };
+    }
+    return new Response(card.body, {
+      headers: {
+        "content-type": "image/jpeg",
+        "cache-control": "public, max-age=604800",
+        "x-content-type-options": "nosniff",
+        "content-security-policy": "default-src 'none'; sandbox",
       },
     });
   })
@@ -1699,6 +1697,14 @@ export default new Elysia({ adapter: CloudflareAdapter })
     if (q && redirectUrl) {
       return redirect(redirectUrl);
     }
+    const lead = isLead(request);
+    // an error status makes the browser drop the prefetch and ask again when
+    // the visitor really searches
+    if (q && lead && (await limited(env.LEAD_LIMIT, request)))
+      return new Response(null, {
+        status: 503,
+        headers: { "cache-control": "no-store" },
+      });
     if (q && firstResult && !(await searchLimited(request))) {
       try {
         const data = await runSearch({
@@ -1780,7 +1786,7 @@ export default new Elysia({ adapter: CloudflareAdapter })
     const encoder = new TextEncoder();
     const put = (text) => writer.write(encoder.encode(text));
     const cookie = request.headers.get("cookie");
-    const slowDown = await searchLimited(request);
+    const slowDown = !lead && (await searchLimited(request));
     const streaming = (async () => {
       try {
         await put(shell);
@@ -1793,7 +1799,12 @@ export default new Elysia({ adapter: CloudflareAdapter })
             },
           };
         else
-          out = await searchPayload(payload, cookie, true).catch((e) => ({
+          out = await searchPayload(
+            payload,
+            cookie,
+            !request.headers.has("x-lead"),
+            request.headers.has("x-lead"),
+          ).catch((e) => ({
             data: {
               data: {
                 results: {},
@@ -2130,10 +2141,6 @@ export default new Elysia({ adapter: CloudflareAdapter })
         })
           .then((r) => (r.ok ? r.json() : null))
           .catch(() => null);
-      const num = (v) => {
-        const n = Number.parseFloat(String(v ?? "").replace(/[$,%]/g, ""));
-        return Number.isFinite(n) ? n : undefined;
-      };
       if (/-USD$/i.test(symbol)) {
         const base = symbol.split("-")[0].toLowerCase();
         const list = await json(
@@ -2166,39 +2173,11 @@ export default new Elysia({ adapter: CloudflareAdapter })
             }
           : null;
       }
-      if (!/^[A-Z]{1,5}$/i.test(symbol)) return null;
-      const sym = symbol.toUpperCase();
-      const summaryOf = (cls) =>
-        json(
-          `https://api.nasdaq.com/api/quote/${sym}/summary?assetclass=${cls}`,
-        );
-      const [stocks, info] = await Promise.all([
-        summaryOf("stocks"),
-        json(`https://api.nasdaq.com/api/quote/${sym}/info?assetclass=stocks`),
-      ]);
-      const summary = stocks?.data?.summaryData
-        ? stocks
-        : await summaryOf("etf");
-      const d = summary?.data?.summaryData || {};
-      const earnings = info?.data?.notifications
-        ?.flatMap((n) => n.eventTypes || [])
-        .find((e) => e.eventName === "Earnings Date")
-        ?.message?.split(":")
-        .slice(1)
-        .join(":")
-        .trim();
-      return {
-        marketCap: num(d.MarketCap?.value),
-        yield: num(d.Yield?.value),
-        dividend: num(d.AnnualizedDividend?.value),
-        target: num(d.OneYrTarget?.value),
-        sector: d.Sector?.value,
-        industry: d.Industry?.value,
-        avgVolume: num(d.AverageVolume?.value ?? d.FiftyDayAvgDailyVol?.value),
-        earnings: earnings || undefined,
-      };
+      const url = stockUrl(symbol);
+      return url && stockDetails(await json(url));
     })();
-    set.headers["cache-control"] = extra?.marketCap ? CACHE.med : "no-store";
+    set.headers["cache-control"] =
+      extra?.marketCap || extra?.yield ? CACHE.med : "no-store";
     return extra || {};
   })
   .get("/ql", async ({ query, set, request }) => {
@@ -2294,7 +2273,8 @@ export default new Elysia({ adapter: CloudflareAdapter })
       payload,
       headers?.cookie,
     );
-    set.headers["cache-control"] = error || data.upgrade ? "no-store" : CACHE.day;
+    set.headers["cache-control"] =
+      error || data.upgrade ? "no-store" : CACHE.day;
     if (timing)
       set.headers["server-timing"] = Object.entries(timing)
         .map(([k, v]) => `${k};dur=${v}`)

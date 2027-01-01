@@ -19,5 +19,8 @@ test("the description names the visitor's host and searches with GET", () => {
   expect(xml).toContain(
     'method="GET" template="https://search.hydroakri.cc/?q={searchTerms}"',
   );
+  expect(xml).toContain(
+    'template="https://search.hydroakri.cc/suggest?q={searchTerms}&amp;format=opensearch"',
+  );
   expect(xml).not.toContain("tiago.zip");
 });

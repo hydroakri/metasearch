@@ -1,3 +1,10 @@
+import {
+  avatarUrl,
+  ICONS,
+  pickReply,
+  redditPfp,
+  threadStats,
+} from "../assets/discussion.js";
 import { menuPicker, regionPicker } from "../web/menu.js";
 import { targetUrl } from "../web/target.js";
 
@@ -116,7 +123,7 @@ const msRun = () => {
     document.addEventListener("click", () =>
       chip.setAttribute("aria-expanded", "false"),
     );
-    document.querySelector("#options-btn").before(chip);
+    document.querySelector("#time-filter").before(chip);
     return chip;
   };
   const refillPool = async () =>
@@ -440,12 +447,15 @@ const msRun = () => {
       im.src = pick.src;
     });
 
+  const stackedCard = matchMedia("(max-width: 960px)");
   const renderInfoboxImagesAsync = async (
     rawImages,
     box,
     header,
     linkUrl,
-    single = false,
+    single,
+    gallery,
+    place,
   ) => {
     let picks = pickInfoboxImages(rawImages);
 
@@ -477,11 +487,12 @@ const msRun = () => {
     if (!valid.length) return;
 
     const noWhiteBg = valid.filter((a) => !a.hasWhiteBg);
-    const final = noWhiteBg.length ? noWhiteBg : valid;
+    const final = noWhiteBg.length > (gallery ? 1 : 0) ? noWhiteBg : valid;
     if (!final.length) return;
 
     const allLogos = final.every((a) => a.contain);
-    const useGallery = !single && !allLogos && final.length >= 3;
+    const useGallery =
+      !single && !allLogos && final.length >= (gallery ? 2 : 3);
     const ranked = [...final].sort(
       (a, b) => b.naturalW * b.naturalH - a.naturalW * a.naturalH,
     );
@@ -502,15 +513,16 @@ const msRun = () => {
 
     if (!single && !useGallery && display.length === 1 && !display[0].contain) {
       const a = display[0];
-      if (a.naturalW / a.naturalH >= 1.3) {
+      if (!stackedCard.matches && a.naturalW / a.naturalH >= 1.3) {
         const wide = linkWrap("infobox-hero-wide");
         const img = document.createElement("img");
         img.src = a.src;
         img.alt = "";
-        img.loading = "lazy";
+        img.width = a.naturalW;
+        img.height = a.naturalH;
         img.onerror = () => wide.remove();
         wide.append(img);
-        header.after(wide);
+        place(() => header.after(wide));
         return;
       }
     }
@@ -579,11 +591,10 @@ const msRun = () => {
       container.append(wrap);
     }
 
-    if (useGallery) {
-      box.prepend(container);
-    } else {
-      header.append(container);
-    }
+    place(() => {
+      if (useGallery) box.prepend(container);
+      else header.append(container);
+    });
   };
 
   const pickInfoboxImages = (raw) => {
@@ -853,7 +864,11 @@ const msRun = () => {
       thumbImg.className = "result-thumb";
       thumbImg.alt = "";
       thumbImg.loading = "lazy";
-      loadThumb(thumbImg, thumbs, () => thumbLink.remove());
+      loadThumb(thumbImg, thumbs, () => {
+        if (article.offsetHeight)
+          article.style.minHeight = `${article.offsetHeight}px`;
+        thumbLink.remove();
+      });
       thumbLink.append(thumbImg);
       if (!hasHadWebResult) firstWebThumb = { link: thumbLink, src: thumb };
       article.append(thumbLink);
@@ -975,7 +990,7 @@ const msRun = () => {
         ipShown = true;
         const ipFrame = document.createElement("div");
         ipFrame.style.cssText = `border-bottom: 1px solid var(--surface0);padding: 14px 11px;`;
-        ipFrame.innerHTML = `<p style="margin-top: 0px;color: var(--subtext);margin-bottom: 10px;">your ip is:</p><p class="ip" style="font-size: 21px;margin: 0px;font-variant-numeric: tabular-nums lining-nums;font-weight: 500;">...</p><p style="margin: 0px;margin-top: 6px;font-size: 15px;color: var(--subtext);display: flex;align-items: center;gap: 6px;" class="ipdata">loading data...</p>`;
+        ipFrame.innerHTML = `<p style="margin-top: 0px;color: var(--subtext);margin-bottom: 10px;">your ip is:</p><p class="ip" style="font-size: 21px;margin: 0px;font-variant-numeric: tabular-nums lining-nums;font-weight: 500;">...</p><p style="margin: 0px;margin-top: 6px;font-size: 15px;color: var(--subtext);display: flex;align-items: center;gap: 6px;min-height: ${innerWidth < 600 ? 2 : 1}lh;" class="ipdata">loading data...</p>`;
 
         (async () => {
           const ip = await (
@@ -1250,6 +1265,16 @@ const msRun = () => {
     return article;
   };
 
+  const plainText = (html) =>
+    (
+      new DOMParser().parseFromString(
+        String(html || "").replace(/<\/p>|<br\s*\/?>|<\/li>/gi, " $&"),
+        "text/html",
+      ).body.textContent || ""
+    )
+      .replace(/\s+/g, " ")
+      .trim();
+
   const renderDiscussionResult = (r) => {
     let host = "";
     try {
@@ -1258,84 +1283,112 @@ const msRun = () => {
     const forumName = r.data?.forum_name || host || "";
     const title = r.title || "";
     const url = safeUrl(r.url);
-    const votes = r.data?.num_votes || 0;
-    const answers = r.data?.num_answers || 0;
-    const question = r.data?.question || "";
-    const topComment = r.data?.top_comment || "";
     const age = r.age || "";
 
     const source = document.createElement("div");
-    source.className = "result-source";
-
-    if (host) {
-      const fav = document.createElement("img");
-      fav.className = "favicon";
-      fav.alt = "";
-      fav.loading = "lazy";
-      fav.onerror = () => fav.parentElement.remove();
-      fav.src = `https://external-content.duckduckgo.com/ip3/${host}.ico`;
-      source.append(favBox(fav));
-    }
-
+    source.className = "message-source";
     const forumSpan = document.createElement("span");
     forumSpan.className = "forum-name";
     forumSpan.textContent = forumName;
     source.append(forumSpan);
-
     if (age) {
       const ageSpan = document.createElement("span");
-      ageSpan.className = "age";
       ageSpan.textContent = age;
       source.append(ageSpan);
     }
+
+    const thread = document.createElement("div");
+    thread.className = "discussion-thread";
+    const addMessage = (kind, text, heading) => {
+      const row = document.createElement("div");
+      row.className = `message ${kind}`;
+      const avatar = document.createElement("div");
+      avatar.className = "message-avatar";
+      const blank = document.createElement("span");
+      avatar.append(blank);
+      const useDefault = () => {
+        const pfp = document.createElement("img");
+        pfp.alt = "";
+        pfp.width = 24;
+        pfp.height = 24;
+        pfp.loading = "lazy";
+        pfp.onerror = () => pfp.replaceWith(blank);
+        pfp.src = avatarUrl(url, kind);
+        blank.replaceWith(pfp);
+      };
+      if (kind === "asker" && /reddit\.com\/r\//.test(url)) {
+        const seen = new IntersectionObserver(
+          ([entry]) => {
+            if (!entry.isIntersecting) return;
+            seen.disconnect();
+            redditPfp(url)
+              .catch(() => null)
+              .then((real) => (real ? blank.replaceWith(real) : useDefault()));
+          },
+          { rootMargin: "300px" },
+        );
+        seen.observe(blank);
+      } else useDefault();
+      const main = document.createElement("div");
+      main.className = "message-main";
+      const body = document.createElement("div");
+      body.className = "message-text";
+      if (heading) body.append(source, heading);
+      if (text) {
+        const p = document.createElement("p");
+        p.textContent = text;
+        const more = document.createElement("button");
+        more.className = "message-more";
+        more.type = "button";
+        more.hidden = true;
+        more.textContent = "read more";
+        more.setAttribute(
+          "aria-label",
+          `read more of the ${heading ? "post" : "top reply"}, ${title}`,
+        );
+        const observer = new ResizeObserver(() => {
+          more.hidden = p.scrollHeight <= p.clientHeight + 1;
+        });
+        observer.observe(p);
+        more.onclick = () => {
+          observer.disconnect();
+          p.classList.add("open");
+          more.remove();
+        };
+        body.append(p, more);
+      }
+      main.append(body);
+      row.append(avatar, main);
+      thread.append(row);
+      return main;
+    };
 
     const titleEl = document.createElement("a");
     titleEl.href = url;
     titleEl.className = "result-title";
     titleEl.textContent = title;
 
+    const post = plainText(r.data?.question);
+    const reply = pickReply(post, plainText(r.data?.top_comment));
+    const asked = addMessage("asker", post, titleEl);
+    const stats = threadStats(r.data);
+    if (stats.length) {
+      const row = document.createElement("div");
+      row.className = "message-stats";
+      for (const { kind, text, label } of stats) {
+        const stat = document.createElement("span");
+        stat.title = label;
+        stat.innerHTML = ICONS[kind];
+        stat.append(text);
+        row.append(stat);
+      }
+      asked.append(row);
+    }
+    if (reply) addMessage("answerer", reply);
+
     const content = document.createElement("div");
     content.className = "result-content";
-    content.append(source, titleEl);
-
-    const thread = document.createElement("div");
-    thread.className = "discussion-thread";
-    const addThreadNode = (text, { muted, html, label }) => {
-      const node = document.createElement("div");
-      node.className = `thread-node${muted ? " muted" : ""}`;
-      const tag = document.createElement("span");
-      tag.className = "thread-label";
-      tag.textContent = label;
-      const p = document.createElement("p");
-      if (html) p.innerHTML = safeHtml(text);
-      else p.textContent = text;
-      node.append(tag, p);
-      thread.append(node);
-    };
-
-    if (question) addThreadNode(question, { html: true, label: "post" });
-    if (topComment)
-      addThreadNode(topComment, { muted: true, label: "top reply" });
-    if (thread.children.length) content.append(thread);
-
-    const stats = document.createElement("div");
-    stats.className = "discussion-stats";
-
-    if (votes) {
-      const voteStat = document.createElement("span");
-      voteStat.className = "stat";
-      voteStat.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon icon-tabler icons-tabler-outline icon-tabler-chevron-up"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M6 15l6 -6l6 6" /></svg> ${votes}`;
-      stats.append(voteStat);
-    }
-
-    if (answers) {
-      const answerStat = document.createElement("span");
-      answerStat.className = "stat";
-      answerStat.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon icon-tabler icons-tabler-outline icon-tabler-message-dots"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M12 11v.01" /><path d="M8 11v.01" /><path d="M16 11v.01" /><path d="M18 4a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-5l-5 3v-3h-2a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3l12 0" /></svg> ${answers}`;
-      stats.append(answerStat);
-    }
-
-    content.append(stats);
+    content.append(thread);
 
     const article = document.createElement("article");
     article.className = "result discussion-result";
@@ -1683,6 +1736,7 @@ const msRun = () => {
 
     const box = document.createElement("div");
     box.className = entity ? "infobox entity" : "infobox";
+    box.classList.toggle("facts-pending", !!info.pending);
 
     const header = document.createElement("div");
     header.className = "infobox-header";
@@ -1771,6 +1825,7 @@ const msRun = () => {
         const over = longDescEl.scrollHeight - longDescEl.clientHeight;
         headerLeft.classList.toggle("fits", over <= 40);
       };
+      headerLeft.fit = fit;
       let fitWidth = 0;
       new ResizeObserver(([e]) => {
         if (e.contentRect.width === fitWidth) return;
@@ -1797,13 +1852,50 @@ const msRun = () => {
 
     header.append(headerLeft);
 
-    box.imagesReady = renderInfoboxImagesAsync(
-      info.images,
-      box,
-      header,
-      info.url,
-      entity,
-    );
+    if (info.picture) {
+      header.append(info.picture.el);
+      if (info.picture.col)
+        box.style.setProperty("--img-col", info.picture.col);
+      box.classList.toggle("img-inside", info.picture.inside);
+    } else {
+      const picks = pickInfoboxImages(info.images);
+      const gallery =
+        !entity && picks.filter((pick) => !pick.contain).length >= 3;
+      const thumb = picks.length || data.results?.web?.results?.[0]?.thumbnail;
+      const logo = picks.length > 0 && picks.every((pick) => pick.contain);
+      let hold;
+      if (gallery || logo || (thumb && (entity || stackedCard.matches))) {
+        hold = document.createElement("div");
+        hold.className = `infobox-hold ${gallery ? "infobox-gallery" : "infobox-header-right count-1"}`;
+        hold.setAttribute("aria-hidden", "true");
+        hold.innerHTML = gallery
+          ? '<span class="infobox-gallery-item sk"></span>'.repeat(2)
+          : '<span class="infobox-img-wrap sk"></span>';
+        if (gallery) box.append(hold);
+        else header.append(hold);
+      }
+      const place = (mutate) => {
+        const swap = () => {
+          hold?.remove();
+          hold = null;
+          mutate?.();
+        };
+        if (box.isConnected) animateResize(box, swap, { duration: 260 });
+        else swap();
+      };
+      const ready = renderInfoboxImagesAsync(
+        info.images,
+        box,
+        header,
+        info.url,
+        entity,
+        gallery,
+        place,
+      ).finally(() => {
+        if (hold) place();
+      });
+      box.imagesReady = hold ? Promise.resolve() : ready;
+    }
 
     box.append(header);
 
@@ -2319,7 +2411,7 @@ const msRun = () => {
       const profiles = header.querySelector(".infobox-profiles");
       if (profiles) profiles.append(more);
       else header.querySelector(".infobox-header-left")?.append(more);
-      new ResizeObserver(() => {
+      const fitIcons = () => {
         if (!box.classList.contains("collapsed")) return;
         const desc = header.querySelector(".infobox-long-desc");
         const first = desc?.firstElementChild;
@@ -2342,7 +2434,12 @@ const msRun = () => {
           desc.children.length < 2 &&
           !box.querySelector(".infobox-attrs-container") &&
           !profiles?.querySelector(".spill");
-      }).observe(box);
+      };
+      new ResizeObserver(fitIcons).observe(box);
+      box.fit = () => {
+        headerLeft.fit?.();
+        fitIcons();
+      };
     }
 
     return box;
@@ -2930,23 +3027,111 @@ const msRun = () => {
     return result.toPrecision(4);
   };
 
-  const renderPlaceholder = (name, content) => {
-    if (!content) return null;
+  const buildGallery = (title, results, renderCard) => {
+    const section = document.createElement("section");
+    section.className = `discussions-section ${title}`;
+    const h3 = document.createElement("h3");
+    h3.textContent = title;
+    const list = document.createElement("div");
+    list.className = "news-gallery";
+    list.append(...results.map(renderCard));
+    section.append(h3, list);
+    return section;
+  };
 
-    const details = document.createElement("details");
-    details.className = "placeholder-section";
+  const galleryCard = (r, href, lines) => {
+    const card = document.createElement("article");
+    card.className = "news-card photo-card";
+    const placeholder = () => {
+      const box = document.createElement("div");
+      box.className = "news-card-thumb-placeholder";
+      return box;
+    };
+    const thumbs = thumbSources(r.thumbnail);
+    if (thumbs.length) {
+      const img = document.createElement("img");
+      img.className = "news-card-thumb";
+      img.alt = "";
+      img.loading = "lazy";
+      loadThumb(img, thumbs, () => img.replaceWith(placeholder()));
+      card.append(img);
+    } else card.append(placeholder());
 
-    const summary = document.createElement("summary");
-    summary.textContent = name;
-    details.append(summary);
+    const body = document.createElement("div");
+    body.className = "photo-card-body";
+    const title = document.createElement("a");
+    title.className = "photo-card-title";
+    title.href = href;
+    title.textContent = r.title;
+    body.append(title);
+    if (r.rating) {
+      const row = document.createElement("p");
+      row.className = "photo-card-rating";
+      const score = Number(r.rating.value).toFixed(1);
+      row.innerHTML = `<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="m12 2.6 2.9 5.9 6.5.95-4.7 4.58 1.1 6.47L12 17.45 6.2 20.5l1.1-6.47L2.6 9.45l6.5-.95z"/></svg>`;
+      const value = document.createElement("strong");
+      value.textContent = score;
+      const count = document.createElement("span");
+      count.textContent = r.rating.count
+        ? `${r.rating.count.toLocaleString("en")} reviews`
+        : "";
+      row.setAttribute("aria-label", `${score} out of ${r.rating.best}`);
+      row.append(value, count);
+      body.append(row);
+    }
+    for (const line of lines.filter(Boolean)) {
+      const p = document.createElement("p");
+      p.className = "photo-card-line";
+      p.textContent = line;
+      body.append(p);
+    }
+    card.append(body);
+    return { card, body };
+  };
 
-    const pre = document.createElement("pre");
-    const code = document.createElement("code");
-    code.textContent = JSON.stringify(content, null, 2);
-    pre.append(code);
-    details.append(pre);
+  const renderPlace = (r) => {
+    const mapUrl = `/?q=${encodeURIComponent([r.title, r.address].filter(Boolean).join(", "))}&type=maps`;
+    const site = safeUrl(r.url);
+    const { card, body } = galleryCard(r, site === "#" ? mapUrl : site, [
+      r.kind,
+      r.address,
+      r.hours.length
+        ? `today ${r.hours.map(([from, to]) => `${from} to ${to}`).join(", ")}`
+        : "",
+    ]);
+    const actions = document.createElement("div");
+    actions.className = "photo-card-actions";
+    const link = (href, label) => {
+      const a = document.createElement("a");
+      a.href = href;
+      a.textContent = label;
+      a.setAttribute("aria-label", `${label}, ${r.title}`);
+      actions.append(a);
+    };
+    link(mapUrl, "map");
+    const phone = r.phone.replace(/[^\d+]/g, "");
+    if (phone) link(`tel:${phone}`, "call");
+    body.append(actions);
+    return card;
+  };
 
-    return details;
+  const recipeTime = (value) => {
+    const parts = value.split(":").map(Number);
+    if (parts.length < 2 || parts.some(Number.isNaN)) return "";
+    const [hours, minutes] = parts.length === 3 ? parts : [0, parts[0]];
+    const total = hours * 60 + minutes;
+    const h = Math.floor(total / 60);
+    const m = total % 60;
+    return [h && `${h} h`, m && `${m} min`].filter(Boolean).join(" ");
+  };
+
+  const renderRecipe = (r) => {
+    const { card } = galleryCard(r, safeUrl(r.url), [
+      r.domain,
+      recipeTime(r.time),
+    ]);
+    card.classList.add("whole");
+    return card;
   };
 
   const renderGenius = (el, d, url) => {
@@ -3070,7 +3255,7 @@ const msRun = () => {
     placeholder.className = "rich-result rich-genius rich-genius-loading";
     placeholder.setAttribute("aria-busy", "true");
     placeholder.setAttribute("aria-label", "loading lyrics from genius");
-    placeholder.innerHTML = `<div class="rich-genius-header"><span class="sk rich-genius-art"></span><div class="rich-genius-meta"><span class="sk sk-eyebrow"></span><span class="sk sk-title"></span><span class="sk sk-artist"></span></div></div><div class="rich-genius-sk-lines"><span class="sk sk-line"></span><span class="sk sk-line sk-short"></span><span class="sk sk-line"></span><span class="sk sk-line sk-mid"></span></div>`;
+    placeholder.innerHTML = `<div class="rich-genius-header"><span class="sk rich-genius-art"></span><div class="rich-genius-meta"><span class="sk sk-eyebrow"></span><span class="sk sk-title"></span><span class="sk sk-artist"></span></div></div><div class="rich-genius-sk-lines">${'<span class="sk sk-line"></span><span class="sk sk-line sk-short"></span><span class="sk sk-line"></span><span class="sk sk-line sk-mid"></span>'.repeat(4)}</div>`;
 
     document.getElementById("results-all").prepend(placeholder);
 
@@ -3249,7 +3434,7 @@ const msRun = () => {
     section.className = "rich-result rich-quote qt-loading";
     section.setAttribute("aria-busy", "true");
     section.setAttribute("aria-label", "loading price");
-    section.innerHTML = `<div class="qt-head"><span class="sk qt-sk-logo"></span><div class="qt-id"><span class="sk sk-title"></span><span class="sk sk-eyebrow"></span></div></div><span class="sk qt-sk-price"></span><span class="sk qt-sk-chart"></span>`;
+    section.innerHTML = `<div class="qt-head"><span class="sk qt-sk-logo"></span><div class="qt-id"><span class="sk sk-title"></span><span class="sk sk-eyebrow"></span></div></div><span class="sk qt-sk-price"></span><span class="sk qt-sk-chart"></span><div class="qt-sk-stats">${'<span class="sk"></span>'.repeat(6)}</div>`;
     tool.replaceChildren(section);
     self.__msTool?.();
 
@@ -3465,17 +3650,17 @@ const msRun = () => {
       h3.textContent = "discussions";
       section.append(h3);
 
-      const items = results.discussions.results.slice(0, 4);
+      const items = results.discussions.results.slice(0, 8);
       const list = document.createElement("div");
       list.className = "discussions-list";
       for (const d of items) list.append(renderDiscussionResult(d));
       section.append(list);
 
-      if (items.length > 1) {
+      if (items.length > 3) {
         list.classList.add("collapsed");
         const toggle = document.createElement("button");
         toggle.className = "discussions-toggle";
-        toggle.textContent = `show ${items.length - 1} more`;
+        toggle.textContent = `show ${items.length - 3} more`;
         toggle.onclick = () => {
           toggle.disabled = true;
           toggle.classList.add("leaving");
@@ -3487,6 +3672,26 @@ const msRun = () => {
       }
       return section;
     };
+
+    const once = (build) => {
+      let done = false;
+      return () => {
+        if (done) return;
+        done = true;
+        const el = build();
+        if (el) frag.append(el);
+      };
+    };
+    const flushPlaces = once(
+      () =>
+        results.locations?.results?.length &&
+        buildGallery("places", results.locations.results, renderPlace),
+    );
+    const flushRecipes = once(
+      () =>
+        results.recepies?.results?.length &&
+        buildGallery("recipes", results.recepies.results, renderRecipe),
+    );
 
     if (results.file?.url) frag.append(renderFileCard(results.file));
     const richSection = renderRichResults(results.rich);
@@ -3508,6 +3713,10 @@ const msRun = () => {
             pendingDiscussions = null;
             discussionsRendered = true;
           }
+        } else if (type === "locations") {
+          flushPlaces();
+        } else if (type === "recipes") {
+          flushRecipes();
         } else if (type === "news" && results.news?.results) {
           const section = document.createElement("section");
           section.className = "news-section";
@@ -3581,15 +3790,8 @@ const msRun = () => {
       discussionsRendered = true;
     }
 
-    const placeholders = [
-      ["locations", results.locations],
-      ["recipes", results.recepies],
-      ["qanda", results.qanda],
-    ];
-    for (const [name, content] of placeholders) {
-      const p = renderPlaceholder(name, content);
-      if (p) frag.append(p);
-    }
+    flushPlaces();
+    flushRecipes();
 
     return frag;
   };
@@ -3598,6 +3800,9 @@ const msRun = () => {
     const results = data.results;
     const frag = document.createDocumentFragment();
 
+    const pending = results.infobox?.results?.[0];
+    if (pending?.pending && self.__msLate)
+      Object.assign(pending, self.__msLate, { pending: false });
     // the entity box lives outside the sidebar, so a re-render (the finished
     // list can bring a different infobox) must clear the old one itself
     for (const old of document.querySelectorAll(".entity-wrap")) old.remove();
@@ -3607,6 +3812,7 @@ const msRun = () => {
       wrap.className = "entity-wrap";
       wrap.append(infobox);
       document.querySelector(".body").before(wrap);
+      infobox.fit();
     } else if (infobox) {
       frag.append(infobox);
       const side = document.getElementById("sidebar");
@@ -3627,18 +3833,29 @@ const msRun = () => {
     if (lead?.pending)
       self.__msFill = (patch) => {
         Object.assign(lead, patch, { pending: false, filled: true });
-        if (!infobox?.classList.contains("entity")) return;
+        if (!infobox?.classList.contains("entity") || !infobox.isConnected)
+          return;
+        lead.sidebar = false;
+        const el = infobox.querySelector(
+          ".infobox-header-right:not(.infobox-hold)",
+        );
+        if (el)
+          lead.picture = {
+            el,
+            col: infobox.style.getPropertyValue("--img-col"),
+            inside: infobox.classList.contains("img-inside"),
+          };
         const fresh = renderInfobox(results.infobox);
-        if (!fresh || !infobox?.isConnected) return;
-        if (
-          fresh.classList.contains("entity") ===
-          infobox.classList.contains("entity")
-        )
-          infobox.replaceWith(fresh);
-        else {
-          (infobox.closest(".entity-wrap") || infobox).remove();
-          document.getElementById("sidebar").prepend(fresh);
-        }
+        animateResize(
+          infobox.parentElement,
+          () => {
+            infobox.replaceWith(fresh);
+            fresh.fit?.();
+          },
+          {
+            duration: 260,
+          },
+        );
         infobox = fresh;
       };
 
@@ -3961,7 +4178,7 @@ const msRun = () => {
       const detail = document.createElement("p");
       detail.className = "results-empty-detail";
       detail.textContent = failed
-        ? data.search_error
+        ? "the search engines didn't answer. try again in a moment."
         : blockedCount
           ? "change them in settings, or try different words"
           : "try fewer or different words";
@@ -4023,6 +4240,9 @@ const msRun = () => {
       try {
         showQuoteInstantAnswer();
       } catch {}
+      // a local tool card is still on the page; the fresh render has to make
+      // room for it again
+      if (tool.firstChild) self.__msTool?.();
     } else {
       const added = document.createDocumentFragment();
       for (const r of data.results.web?.results || [])
@@ -4223,5 +4443,20 @@ const msRun = () => {
     }
   });
 };
-if (self.__ms) msRun();
-else self.__msRun = msRun;
+const begin = () => {
+  const local = self.__msLocal;
+  if (!local || "retro" in document.documentElement.dataset) return msRun();
+  self.__msFill = (patch) => {
+    self.__msLate = patch;
+  };
+  let ran = false;
+  const run = () => {
+    if (ran) return;
+    ran = true;
+    msRun();
+  };
+  local.then(run);
+  setTimeout(run, 400);
+};
+if (self.__ms) begin();
+else self.__msRun = begin;

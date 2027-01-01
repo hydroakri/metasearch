@@ -179,6 +179,7 @@ export async function runSearch({
   onPartial,
   defer,
   split = false,
+  patience = split ? 40 : 600,
 } = {}) {
   const filters = {
     safe: ["off", "moderate", "strict"].includes(safe) ? safe : undefined,
@@ -404,7 +405,7 @@ export async function runSearch({
   );
   defer?.(enriching.catch(() => {}));
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  await Promise.race([enriching, wait(split ? 40 : 600)]);
+  await Promise.race([enriching, wait(patience)]);
   const box = data?.results?.infobox?.results?.[0];
   let late;
   if (split && box && !settled) {
