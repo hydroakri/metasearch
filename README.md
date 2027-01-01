@@ -62,6 +62,8 @@ bun run deploy
 
 a free worker may use 10ms of cpu per request, which is less than a search needs. `wrangler.cloud.toml` runs the searches in a durable object instead, which is free too and allows 30s. the steps are at the top of that file.
 
+to deploy on every push, connect the repository under settings > builds of the worker and set the deploy command to `npx wrangler deploy -c wrangler.cloud.toml`. database migrations still have to be applied by hand.
+
 ### duckduckgo (optional)
 
 duckduckgo shows an image captcha to datacenter and cloudflare addresses but not to tor exits, and workers cannot speak socks. so web results come through a small relay that fetches the page over tor. it is off until both secrets are set.
