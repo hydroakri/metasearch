@@ -949,7 +949,7 @@ const appearanceSection = () => {
       calm();
       if (m === "teto") delete d.dataset.mascot;
       else d.dataset.mascot = m;
-      store.set("ms-mascot", m === "teto" ? "" : m);
+      store.set("ms-mascot", m === "fumo" ? "" : m);
       for (const f of document.querySelectorAll("link[rel~=icon]"))
         f.href = `/s/mascots/${m}.webp`;
       sync();
@@ -991,7 +991,7 @@ const appearanceSection = () => {
   };
 
   const sync = () => {
-    const m = store.get("ms-mascot") || "teto";
+    const m = store.get("ms-mascot") || "fumo";
     const a = store.get("ms-accent").toLowerCase();
     for (const [i, t] of tiles.entries())
       t.setAttribute("aria-pressed", String(MASCOTS[i] === m));

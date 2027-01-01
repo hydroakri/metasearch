@@ -110,7 +110,7 @@ export function parseCfg(raw) {
     contrast: obj.hc === 1,
     retro: /^[a-z]+\d{4}$/.test(obj.r) ? obj.r : "",
     retroScheme: ["light", "dark"].includes(obj.rs) ? obj.rs : "",
-    mascot: MASCOTS.includes(obj.m) && obj.m !== "teto" ? obj.m : "",
+    mascot: MASCOTS.includes(obj.m) && obj.m !== "fumo" ? obj.m : "",
     accent: /^#[0-9a-f]{6}$/i.test(obj.a) ? obj.a : "",
     engine: [
       "all",

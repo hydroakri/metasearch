@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-mascot="fumo">
   <head>
     <meta charset="UTF-8" />
     <script async data-domain="search.tiago.zip" src="https://palantir.estrogen.delivery/Pn7xQk2.privacy.js"></script>
@@ -7,7 +7,7 @@
     <title>404 // search!</title>
     <meta name="theme-color" content="#1F1E2E" />
     <meta property="og:color" content="#89B4FA" />
-    <link rel="icon" href="/favicon.ico" />
+    <link rel="icon" href="/s/mascots/fumo.webp" />
     <script>
       try {
         const d = document.documentElement,
@@ -22,13 +22,14 @@
         if (L.getItem("ms-contrast") === "1") d.dataset.contrast = "";
         if (t !== "light" && t !== "dark" && t !== "amoled") q.addEventListener("change", () => (d.dataset.theme = pick()));
         const m = L.getItem("ms-mascot");
-        if (m && m !== "teto") {
-          d.dataset.mascot = m;
+        if (m && m !== "fumo") {
+          if (m === "teto") delete d.dataset.mascot;
+          else d.dataset.mascot = m;
           addEventListener("DOMContentLoaded", () => {
             const s = `/s/mascots/${m}.webp`,
               f = document.querySelector("link[rel~=icon]");
             if (f) f.href = s;
-            document.querySelectorAll('img[src*="teto"]').forEach((i) => {
+            document.querySelectorAll('img[src*="mascots/fumo"]').forEach((i) => {
               i.src = s;
               i.style.objectFit = "contain";
             });
@@ -398,7 +399,7 @@
   </head>
   <body>
     <main>
-      <img src="/s/mascots/teto.webp" width="150" height="150" alt="teto" class="teto" draggable="false" />
+      <img src="/s/mascots/fumo.webp" width="150" height="150" alt="fumo" class="teto" draggable="false" />
       <h1>page not found :c</h1>
       <p class="lost">there's nothing at <code id="lost-path">this address</code></p>
       <form action="/">

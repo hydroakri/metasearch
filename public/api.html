@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-mascot="fumo">
   <head>
     <meta charset="UTF-8" />
     <script>
@@ -16,8 +16,9 @@
         if (L.getItem("ms-contrast") === "1") d.dataset.contrast = "";
         if (t !== "light" && t !== "dark" && t !== "amoled") q.addEventListener("change", () => (d.dataset.theme = pick()));
         const m = L.getItem("ms-mascot");
-        if (m && m !== "teto") {
-          d.dataset.mascot = m;
+        if (m && m !== "fumo") {
+          if (m === "teto") delete d.dataset.mascot;
+          else d.dataset.mascot = m;
           addEventListener("DOMContentLoaded", () => {
             const f = document.querySelector("link[rel~=icon]");
             if (f) f.href = `/s/mascots/${m}.webp`;
@@ -34,7 +35,7 @@
     <title>api / search.hydroakri.cc</title>
     <meta name="theme-color" content="#1F1E2E" />
     <meta property="og:color" content="#89B4FA" />
-    <link rel="icon" href="/favicon.ico" />
+    <link rel="icon" href="/s/mascots/fumo.webp" />
 
     <meta name="color-scheme" content="dark" />
     <meta http-equiv="x-ua-compatible" content="IE=edge,chrome=1" />

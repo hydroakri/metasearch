@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-mascot="fumo">
   <head>
     <meta charset="UTF-8" />
     <script>addEventListener("pageswap",(e)=>{const s=sessionStorage,v=e.viewTransition;if(!v)return;let to=null;try{to=new URL(e.activation?.entry?.url||"",location.href)}catch{}const b=document.querySelector(".search-bar");if(!b||!to?.searchParams.get("q")||to.searchParams.get("type")||s.getItem("ms-bar-flown")||matchMedia("(prefers-reduced-motion: reduce)").matches){v.skipTransition();return}const name=(el,n)=>{if(el)el.style.viewTransitionName=n};name(b,"search-bar");name(b.querySelector("input"),"search-text");name(b.querySelector("button"),"search-icon");name(document.querySelector("header .teto"),"home-teto");name(document.querySelector("header .links"),"home-links");s.setItem("ms-bar-flown","1");s.setItem("ms-bar-fly","1")})</script>
@@ -18,13 +18,14 @@
         if (t !== "light" && t !== "dark" && t !== "amoled") q.addEventListener("change", () => (d.dataset.theme = pick()));
         const r=L.getItem("ms-retro");if(r&&/^[a-z0-9]+$/.test(r)){d.dataset.retro=r;const k=L.getItem("ms-retro-scheme");d.dataset.scheme=k==="dark"||k==="light"?k:matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.write(`<link rel="stylesheet" href="/s/retro/${r}/style.css"><script type="module" src="/s/retro/index.js"><\/script>`)}
         const m = L.getItem("ms-mascot");
-        if (m && m !== "teto") {
-          d.dataset.mascot = m;
+        if (m && m !== "fumo") {
+          if (m === "teto") delete d.dataset.mascot;
+          else d.dataset.mascot = m;
           addEventListener("DOMContentLoaded", () => {
             const s = `/s/mascots/${m}.webp`,
               f = document.querySelector("link[rel~=icon]");
             if (f) f.href = s;
-            document.querySelectorAll('img[src*="teto"]').forEach((i) => {
+            document.querySelectorAll('img[src*="mascots/fumo"]').forEach((i) => {
               i.src = s;
               i.style.objectFit = "contain";
             });
@@ -41,7 +42,7 @@
     <title>search!</title>
     <meta name="theme-color" content="#1F1E2E" />
     <meta property="og:color" content="#89B4FA" />
-    <link rel="icon" href="/favicon.ico" />
+    <link rel="icon" href="/s/mascots/fumo.webp" />
     <style>
       * {
         box-sizing: border-box;
@@ -437,10 +438,10 @@
   <body>
     <header>
       <img
-        src="/s/mascots/teto.webp"
+        src="/s/mascots/fumo.webp"
         width="110"
         height="110"
-        alt="teto"
+        alt="fumo"
         class="teto"
         draggable="false"
       />
@@ -486,7 +487,7 @@
           badge.rel = "noopener noreferrer";
           badge.classList.add("meowing-badge");
           badge.innerHTML = `
-          <img src="/s/mascots/teto.webp" alt="teto" draggable="false" style="width: 32px;">
+          <img src="/s/mascots/fumo.webp" alt="fumo" draggable="false" style="width: 32px;">
           <span style="margin-left: 12px;">unofficial mirror of</span><b style="margin-left: 4px; font-weight: 500; color: white;">metasearch</b>
           `;
           document.querySelector("header").appendChild(badge);
