@@ -8,6 +8,11 @@
 name = "metasearch"
 main = "src/cloud.js"
 compatibility_date = "2025-06-01"
+# a route answers before the tunnel the dns record points to, so removing it
+# hands the domain back to the server. change or drop it for your own copy
+routes = [{ pattern = "search.hydroakri.cc/*", zone_name = "hydroakri.cc" }]
+# adding routes would turn the workers.dev address off
+workers_dev = true
 
 [build]
 command = "bun scripts/build.js"
