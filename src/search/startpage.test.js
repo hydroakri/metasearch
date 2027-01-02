@@ -59,8 +59,10 @@ test("with a relay, every request of one pass goes through it under one session"
     });
   };
   const relay = { url: "http://relay.test/ddg", secret: "s" };
-  await searchStartpage("one", 0, {}, relay);
-  await searchStartpage("two", 0, {}, relay);
+  const first = await searchStartpage("one", 0, {}, relay);
+  const second = await searchStartpage("two", 0, {}, relay);
+  expect(first.startpage_transport).toBe("relay");
+  expect(second.startpage_transport).toBe("relay");
   expect(sessions.length).toBe(2);
   expect(sessions[0]).toBe(sessions[1]);
   expect(sessions[0]).toMatch(/^[0-9a-f]{16}$/);
@@ -75,6 +77,7 @@ test("when the relay fails the search goes out directly", async () => {
   };
   const out = await searchStartpage("x", 0, {}, { url: "http://relay.test/ddg", secret: "s" });
   expect(out.results.web.results[0].url).toBe("https://example.com/a");
+  expect(out.startpage_transport).toBe("direct");
   expect(log.length).toBeGreaterThan(0);
 });
 

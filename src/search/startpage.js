@@ -297,5 +297,8 @@ async function searchOnce(query, page, filters, relay) {
     cooldown = COOLDOWN_MS;
     keepWarm();
   }
-  return shape(items, items.length >= 8);
+  return {
+    ...shape(items, items.length >= 8),
+    startpage_transport: relay ? "relay" : "direct",
+  };
 }
