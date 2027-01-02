@@ -67,7 +67,9 @@ async function viaRelay(relay, path, cookie) {
       "x-relay-secret": relay.secret,
     },
     body: JSON.stringify({ session: relaySession(), path, cookie: cookie || "" }),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: relay.signal
+      ? AbortSignal.any([relay.signal, AbortSignal.timeout(TIMEOUT_MS)])
+      : AbortSignal.timeout(TIMEOUT_MS),
   });
   if (!res.ok) {
     session = null;
@@ -210,13 +212,26 @@ export default async function searchStartpage(
     try {
       return await searchOnce(query, page, filters, relay);
     } catch {
+      if (relay.signal?.aborted) throw relay.signal.reason;
       // the relay is down, too slow or not updated yet: go out directly
     }
   }
   return searchOnce(query, page, filters, null);
 }
 
+// Startpage answers an address it has had enough of with a redirect instead of
+// results (to its "redirecting" page, or to http://localhost/). Keep asking and
+// it stays that way, so leave it alone for a while, twice as long each time.
+const COOLDOWN_MS = 2 * 60 * 1000;
+const COOLDOWN_MAX_MS = 60 * 60 * 1000;
+let cooldown = COOLDOWN_MS;
+let blockedUntil = 0;
+
 async function searchOnce(query, page, filters, relay) {
+  if (!relay && Date.now() < blockedUntil)
+    throw Object.assign(new Error("startpage is cooling down"), {
+      blocked: true,
+    });
   const params = new URLSearchParams({ q: query });
   if (page > 0) params.set("page", String(page + 1));
   if (SAFE[filters.safe]) params.set("qadf", SAFE[filters.safe]);
@@ -236,6 +251,18 @@ async function searchOnce(query, page, filters, relay) {
       throw Object.assign(new Error(`startpage ${resp.status}`), {
         blocked: true,
       });
+    if (resp.status >= 300 && resp.status < 400) {
+      if (!relay) {
+        blockedUntil = Date.now() + cooldown;
+        cooldown = Math.min(cooldown * 2, COOLDOWN_MAX_MS);
+        // no point in renewing the pass of an address that is turned away
+        clearTimeout(refresher);
+        refresher = null;
+      }
+      throw Object.assign(new Error(`startpage redirected (${resp.status})`), {
+        blocked: true,
+      });
+    }
     if (!CHALLENGE_RE.test(html)) break;
     pass = null;
     if (round === 1)
@@ -266,6 +293,9 @@ async function searchOnce(query, page, filters, relay) {
     );
   }
   // the keep-warm refresh goes out directly, which only helps direct searches
-  if (!relay) keepWarm();
+  if (!relay) {
+    cooldown = COOLDOWN_MS;
+    keepWarm();
+  }
   return shape(items, items.length >= 8);
 }

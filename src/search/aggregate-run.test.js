@@ -225,3 +225,32 @@ test("bing only counts when duckduckgo gave nothing", () => {
   );
   expect(withoutStandIn(runs("brave", "bing"))).toEqual(runs("brave", "bing"));
 });
+
+test("a second web engine is published before the slowest finishes", async () => {
+  const previous = globalThis.fetch;
+  const fixture = await Bun.file(new URL("./fixtures/ddg.html", import.meta.url)).text();
+  globalThis.fetch = async (url, init) => {
+    if (url !== "https://relay.test/ddg") return previous(url, init);
+    await Bun.sleep(10);
+    return new Response(fixture);
+  };
+  startpageFails = false;
+  startpageDelayMs = 100;
+  const updates = [];
+  try {
+    const done = await runSearch({
+      query: "test",
+      engines: ["all", "brave", "duckduckgo", "startpage"],
+      ddgRelay: { url: "https://relay.test/ddg", secret: "test" },
+      onPartial: (p) => updates.push(p),
+    });
+    expect(updates.map((p) => p.revision)).toEqual([1, 2]);
+    expect(updates[0].engines_used).toEqual(["brave"]);
+    expect(updates[1].engines_used).toEqual(["brave", "duckduckgo"]);
+    expect(updates[1].engines_pending).toEqual(["startpage"]);
+    expect(done.engines_used).toEqual(["brave", "duckduckgo", "startpage"]);
+  } finally {
+    globalThis.fetch = previous;
+    startpageDelayMs = 0;
+  }
+});

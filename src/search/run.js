@@ -46,12 +46,14 @@ const withTimeout = (promise, ms) => {
 // Resolves when every engine has settled, or graceMs after the first one that
 // produced something usable. An engine still running by then counts as timed
 // out; its late answer is dropped.
-const gather = (engines, run, usable, graceMs, onFirst) =>
+const gather = (engines, run, usable, graceMs, onUpdate) =>
   new Promise((resolve) => {
     if (!engines.length) return resolve([]);
     const done = new Map();
     let timer;
+    let finished = false;
     const finish = () => {
+      finished = true;
       clearTimeout(timer);
       resolve(
         engines.map(
@@ -66,11 +68,15 @@ const gather = (engines, run, usable, graceMs, onFirst) =>
           (error) => ({ eng, error }),
         )
         .then((outcome) => {
+          if (finished) return;
           done.set(eng, outcome);
           if (done.size === engines.length) return finish();
-          if (!timer && outcome.result && usable(outcome.result)) {
-            timer = setTimeout(finish, graceMs);
-            onFirst?.([...done.values()], engines);
+          if (outcome.result && usable(outcome.result)) {
+            timer ??= setTimeout(finish, graceMs);
+            onUpdate?.(
+              engines.filter((e) => done.has(e)).map((e) => done.get(e)),
+              engines,
+            );
           }
         });
     }
@@ -224,6 +230,11 @@ export async function runSearch({
   let skipped;
   let enginesUsed;
   const viaRelay = Boolean(ddgRelay?.url && ddgRelay?.secret);
+  const controller = new AbortController();
+  const relay =
+    viaRelay && aggregate
+      ? { ...ddgRelay, signal: controller.signal }
+      : ddgRelay;
   const attemptOne = async (eng) => {
     let attempt;
     if (tab === "images")
@@ -246,14 +257,14 @@ export async function runSearch({
     else if (eng === "bing") attempt = await searchBing(q, page, filters);
     else if (eng === "duckduckgo")
       attempt = viaRelay
-        ? await searchDdgRelay(q, page, ddgRelay)
+        ? await searchDdgRelay(q, page, relay)
         : await searchDdg(q, page, filters);
     else if (eng === "startpage")
       attempt = await searchStartpage(
         q,
         page,
         filters,
-        ddgRelay?.startpage === false ? null : ddgRelay,
+        relay?.startpage === false ? null : relay,
       );
     else if (eng === "browserbase") attempt = await searchBrowserbase(q, page);
     else
@@ -294,6 +305,7 @@ export async function runSearch({
           ...new Set(leftOut.flatMap((e) => cannot(e).map(([name]) => name))),
         ].join(" and "),
       };
+    let revision = 0;
     const settled = await gather(
       order.filter((e) => e !== "browserbase" && !cannot(e).length),
       (eng) => withTimeout(attemptOne(eng), AGGREGATE_TIMEOUT_MS),
@@ -321,11 +333,13 @@ export async function runSearch({
           engines_used: early.map((r) => r.eng),
           engines_pending: all.filter((e) => !soFar.some((o) => o.eng === e)),
           partial: true,
+          revision: ++revision,
           parsed,
           ...partial,
         });
       },
     );
+    controller.abort();
     let runs = [];
     for (const { eng, result, error } of settled) {
       if (result && hasAnything(result, tab)) runs.push({ eng, data: result });

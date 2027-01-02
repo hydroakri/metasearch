@@ -1,5 +1,5 @@
 // A search running in the background that more than one request wants to read:
-// the page's HTML starts it, /p/:q takes the first results, /pu/:id the final
+// the page's HTML starts it, /p/:q takes the first results, /pu/:id the next or final
 // ones. The instance that runs it answers from memory; any other instance
 // (Cloudflare may route the three requests to different ones) reads what the
 // job wrote to D1. Rows expire; a missing row means the job never started
@@ -27,7 +27,12 @@ export const createJobs = ({ ttlMs = 120_000, pollMs = 120 } = {}) => {
   const start = async ({ id, db, run, keepAlive = () => {} }) => {
     const partial = deferred();
     const final = deferred();
-    memory.set(id, { partial: partial.promise, final: final.promise });
+    const job = {
+      partial: partial.promise,
+      final: final.promise,
+      changed: deferred(),
+    };
+    memory.set(id, job);
     const save = (column, value) =>
       db
         ?.prepare(`UPDATE search_jobs SET ${column} = ? WHERE id = ?`)
@@ -45,15 +50,25 @@ export const createJobs = ({ ttlMs = 120_000, pollMs = 120 } = {}) => {
       let saved = Promise.resolve();
       try {
         const done = await run((early) => {
+          // Signing can complete out of order. Never publish an older snapshot.
+          if (job.done || (job.latest && early.revision <= job.latest.revision))
+            return;
+          job.latest = early;
+          job.changed.resolve();
+          job.changed = deferred();
           partial.resolve(early);
           saved = saved.then(() => save("partial", early));
         });
+        job.done = done;
         final.resolve(done);
+        job.changed.resolve();
         await saved;
         await save("final", done);
       } catch (e) {
         const failed = { __error: String(e?.message || e) };
+        job.done = failed;
         final.resolve(failed);
+        job.changed.resolve();
         await saved;
         await save("final", failed);
       } finally {
@@ -61,8 +76,7 @@ export const createJobs = ({ ttlMs = 120_000, pollMs = 120 } = {}) => {
       }
     })();
     keepAlive(work);
-    db
-      ?.prepare("DELETE FROM search_jobs WHERE expires_at < ?")
+    db?.prepare("DELETE FROM search_jobs WHERE expires_at < ?")
       .bind(Date.now())
       .run()
       .catch(() => {});
@@ -83,7 +97,8 @@ export const createJobs = ({ ttlMs = 120_000, pollMs = 120 } = {}) => {
     let row = await read(db, id);
     while (row && Date.now() < until) {
       if (row.final) return { kind: "final", data: JSON.parse(row.final) };
-      if (row.partial) return { kind: "partial", data: JSON.parse(row.partial) };
+      if (row.partial)
+        return { kind: "partial", data: JSON.parse(row.partial) };
       await sleep(pollMs);
       row = await read(db, id);
     }
@@ -105,5 +120,28 @@ export const createJobs = ({ ttlMs = 120_000, pollMs = 120 } = {}) => {
     return null;
   };
 
-  return { start, first, final };
+  // Keep only the latest snapshot. Slow readers can skip obsolete versions.
+  const next = async (id, db, after, waitMs = 20_000) => {
+    const job = memory.get(id);
+    if (job) {
+      if (!job.done && !(job.latest?.revision > after))
+        await job.changed.promise;
+      return (
+        job.done || (job.latest?.revision > after ? job.latest : job.final)
+      );
+    }
+    if (!db) return null;
+    const until = Date.now() + waitMs;
+    while (Date.now() < until) {
+      const row = await read(db, id);
+      if (!row) return null;
+      if (row.final) return JSON.parse(row.final);
+      const latest = row.partial && JSON.parse(row.partial);
+      if (latest?.revision > after) return latest;
+      await sleep(pollMs);
+    }
+    return null;
+  };
+
+  return { start, first, next, final };
 };

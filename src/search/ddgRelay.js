@@ -123,6 +123,7 @@ export default async function searchDdgRelay(query, page = 0, relay) {
   if (page > 0)
     return { more_results_available: false, results: emptyResults() };
   const html = await hedged(async (signal) => {
+    if (relay.signal?.aborted) throw relay.signal.reason;
     const res = await fetch(relay.url, {
       method: "POST",
       headers: {
@@ -130,7 +131,7 @@ export default async function searchDdgRelay(query, page = 0, relay) {
         "x-relay-secret": relay.secret,
       },
       body: JSON.stringify({ query }),
-      signal,
+      signal: relay.signal ? AbortSignal.any([signal, relay.signal]) : signal,
     });
     if (!res.ok)
       throw Object.assign(new Error(`ddg relay http ${res.status}`), {

@@ -186,7 +186,8 @@ const webSearch = (payload, cookie, engines, { onPartial, split, early }) =>
     // need signing too or /go/ rejects them
     onPartial:
       onPartial &&
-      (async (early) => {
+      (async (results) => {
+        const early = structuredClone(results);
         await signCloaked(early, env.JWT_SECRET);
         onPartial(early);
       }),
@@ -2293,7 +2294,11 @@ export default new Elysia({ adapter: CloudflareAdapter })
       set.status = 429;
       return { error: "slow down" };
     }
-    const done = await jobs.final(params.id, env.KAGI_DB);
+    const after = Number(new URL(request.url).searchParams.get("after"));
+    const done =
+      Number.isSafeInteger(after) && after > 0
+        ? await jobs.next(params.id, env.KAGI_DB, after)
+        : await jobs.final(params.id, env.KAGI_DB);
     if (!done) {
       set.status = 404;
       return { error: "gone" };

@@ -77,3 +77,35 @@ test("when the relay fails the search goes out directly", async () => {
   expect(out.results.web.results[0].url).toBe("https://example.com/a");
   expect(log.length).toBeGreaterThan(0);
 });
+
+test("an address that is turned away is not asked again at once", async () => {
+  const fresh = (await import("./startpage.js?blocked")).default;
+  let asked = 0;
+  globalThis.fetch = async () => {
+    asked++;
+    return new Response("307 Temporary Redirect", {
+      status: 307,
+      headers: { location: "http://localhost/" },
+    });
+  };
+  const first = await fresh("one").catch((e) => e);
+  expect(first.blocked).toBe(true);
+  const second = await fresh("two").catch((e) => e);
+  expect(second.blocked).toBe(true);
+  expect(second.message).toContain("cooling down");
+  expect(asked).toBe(1);
+});
+
+test("cancelled relay searches do not fall back to direct traffic", async () => {
+  const controller = new AbortController();
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push(String(url));
+    controller.abort();
+    init.signal.throwIfAborted();
+  };
+  await expect(searchStartpage("cancel", 0, {}, {
+    url: "http://relay.test/ddg", secret: "s", signal: controller.signal,
+  })).rejects.toThrow();
+  expect(calls).toEqual(["http://relay.test/sp"]);
+});

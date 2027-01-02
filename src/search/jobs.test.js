@@ -92,3 +92,30 @@ test("without a database it still works inside one instance", async () => {
   expect(await jobs.final("g")).toEqual({ n: 2 });
   expect(await jobs.first("elsewhere")).toBeNull();
 });
+
+test("readers see increasing revisions and can skip stale signed snapshots", async () => {
+  const db = makeDb();
+  const runner = createJobs();
+  const other = createJobs({ pollMs: 2 });
+  let publish, finish;
+  await runner.start({
+    id: "updates", db,
+    run: (emit) => new Promise((resolve) => {
+      publish = emit;
+      finish = resolve;
+    }),
+  });
+  publish({ revision: 1 });
+  expect((await runner.first("updates", db)).data.revision).toBe(1);
+  const pending = runner.next("updates", db, 1);
+  publish({ revision: 2 });
+  publish({ revision: 1 });
+  expect(await pending).toEqual({ revision: 2 });
+  expect(await other.next("updates", db, 1)).toEqual({ revision: 2 });
+  const last = runner.next("updates", db, 2);
+  finish({ complete: true });
+  expect(await last).toEqual({ complete: true });
+  publish({ revision: 3 });
+  expect(await other.next("updates", db, 2)).toEqual({ complete: true });
+  expect(await runner.next("updates", db, 1)).toEqual({ complete: true });
+});

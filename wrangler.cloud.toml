@@ -26,9 +26,8 @@ not_found_handling = "none"
 
 # set secrets via: wrangler secret put JWT_SECRET
 
-[vars]
-# cloudflare's addresses get results from startpage, so it skips the relay
-STARTPAGE_DIRECT = "true"
+# Set DDG_RELAY_URL and DDG_RELAY_SECRET together via Wrangler secrets.
+# Both engines use direct requests when the relay is unconfigured.
 
 [version_metadata]
 binding = "VERSION"

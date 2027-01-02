@@ -4211,11 +4211,11 @@ const msRun = () => {
   }
 
   // The server answered with what the fastest engine had and kept the rest of
-  // the search running; swap in the finished list when it is ready. A reader
+  // the search running; apply each newer merged list. A reader
   // who has already scrolled keeps their place: only results not shown yet are
   // added at the end.
   let touched = false;
-  for (const type of ["pointerdown", "keydown", "wheel", "touchstart"])
+  for (const type of ["pointerdown", "keydown", "wheel", "touchstart", "scroll"])
     addEventListener(type, () => (touched = true), {
       passive: true,
       once: true,
@@ -4259,9 +4259,20 @@ const msRun = () => {
       "other engines are still loading",
       `${(data.engines_pending || []).join(", ")} still loading; the list updates when they answer.`,
     );
-    fetch(`/pu/${self.__ms.upgrade}`)
-      .then((res) => (res.ok ? res.json() : Promise.reject()))
-      .then(({ data: done }) => applyFinished(done))
+    const follow = async () => {
+      let after = data.revision || 0;
+      for (;;) {
+        const res = await fetch(`/pu/${self.__ms.upgrade}?after=${after}`);
+        if (!res.ok) return;
+        const { data: update } = await res.json();
+        if (update.partial && !(update.revision > after)) return;
+        applyFinished(update);
+        if (!update.partial) return;
+        after = update.revision;
+        waiting.lastElementChild.textContent = `${update.engines_pending.join(", ")} still loading`;
+      }
+    };
+    follow()
       .catch(() => {})
       .finally(() => waiting.remove());
   }
