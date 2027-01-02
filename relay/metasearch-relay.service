@@ -1,5 +1,5 @@
 [Unit]
-Description=DuckDuckGo-over-Tor relay for metasearch
+Description=MetaSearch relay for DuckDuckGo and Startpage
 After=network-online.target tor.service
 Wants=network-online.target
 Requires=tor.service
