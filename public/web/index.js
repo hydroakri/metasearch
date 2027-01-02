@@ -634,6 +634,7 @@ const msRun = () => {
     kagi: "kagi.com",
     startpage: "startpage.com",
     exa: "exa.ai",
+    bing: "bing.com",
     duckduckgo: "duckduckgo.com",
     browserbase: "browserbase.com",
   };
